@@ -43,8 +43,8 @@ jobs:
         run: |
           set +e
           gradle :core:test :app:assembleDebug --no-daemon --stacktrace \
-            -Pdrivo.supabaseUrl=https://rnlpasfcdygeqxbrbput.supabase.co \
-            -Pdrivo.supabaseKey=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJubHBhc2ZjZHlnZXF4YnJicHV0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5MjkyMjYsImV4cCI6MjEwOTUwNTIyNn0.C7RW5n8jSgV_too7zvEEXd_Ij9RGJwIKAYKv1LgKANU \
+            -Pdrivo.supabaseUrl=https://mmizqlgbaukjnekrpnvd.supabase.co \
+            -Pdrivo.supabaseKey=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1taXpxbGdiYXVram5la3JwbnZkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4MTg4OTcsImV4cCI6MjExMzM5NDg5N30.sj8rlEyevZzJbBmkLwVO346N0vwHcJqJdVN4ymsTUmQ \
             -Pdrivo.webUrl=https://drivo-blond.vercel.app \
             > "$RUNNER_TEMP/build.log" 2>&1
           status=$?
