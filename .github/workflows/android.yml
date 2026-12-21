@@ -1,0 +1,84 @@
+name: Android APK
+
+# Builds the driver app for Android and puts the APK in web/public/downloads
+# on the same branch, under a random name (see web/public/downloads/README.txt),
+# so it can be shared by link once the branch is deployed. The values below
+# are the publishable ones that ship inside every app.
+#
+# The debug signing key is kept in the Actions cache, so a new build installs
+# over the last one. If the cache is cleared, uninstall the old app first.
+
+on:
+  push:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Keep one debug signing key across builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: drivo-debug-keystore-v1
+
+      - name: Build
+        working-directory: android
+        run: |
+          set +e
+          gradle :core:test :app:assembleDebug --no-daemon --stacktrace \
+            -Pdrivo.supabaseUrl=https://rnlpasfcdygeqxbrbput.supabase.co \
+            -Pdrivo.supabaseKey=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJubHBhc2ZjZHlnZXF4YnJicHV0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5MjkyMjYsImV4cCI6MjEwOTUwNTIyNn0.C7RW5n8jSgV_too7zvEEXd_Ij9RGJwIKAYKv1LgKANU \
+            -Pdrivo.webUrl=https://drivo-blond.vercel.app \
+            > "$RUNNER_TEMP/build.log" 2>&1
+          status=$?
+          # Kotlin errors as annotations, so they show on the run's page.
+          grep -E "^e: " "$RUNNER_TEMP/build.log" | head -40 | while IFS= read -r line; do
+            f=$(printf '%s' "$line" | sed -nE 's#^e: file://[^ ]*/(android/[^:]+):([0-9]+):([0-9]+).*#\1#p')
+            l=$(printf '%s' "$line" | sed -nE 's#^e: file://[^ ]*/android/[^:]+:([0-9]+):([0-9]+).*#\1#p')
+            msg=$(printf '%s' "$line" | sed -E 's#^e: file://[^ ]*/android/##')
+            if [ -n "$f" ]; then echo "::error file=$f,line=$l::$msg"; else echo "::error::$line"; fi
+          done
+          if [ $status -ne 0 ]; then
+            grep -E "FAILURE|What went wrong|> " -A3 "$RUNNER_TEMP/build.log" | head -60 | while IFS= read -r line; do echo "::error::$line"; done
+            tail -80 "$RUNNER_TEMP/build.log"
+          fi
+          exit $status
+
+      - name: Keep the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+
+      - name: Put the APK in web/public/downloads
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          ls -lh "$apk"
+          name="drivo-android-$(openssl rand -hex 6).apk"
+          git rm -q --ignore-unmatch 'web/public/downloads/drivo-android-*.apk'
+          cp "$apk" "web/public/downloads/$name"
+          git add "web/public/downloads/$name"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Android build ${{ github.run_number }}: $name [skip ci]"
+          git push
+          echo "::notice::APK: web/public/downloads/$name"
