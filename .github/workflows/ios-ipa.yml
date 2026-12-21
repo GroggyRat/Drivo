@@ -21,7 +21,7 @@ jobs:
           {
             echo 'DRIVO_SUPABASE_URL = https:/$()/mmizqlgbaukjnekrpnvd.supabase.co'
             echo 'DRIVO_SUPABASE_KEY = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1taXpxbGdiYXVram5la3JwbnZkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4MTg4OTcsImV4cCI6MjExMzM5NDg5N30.sj8rlEyevZzJbBmkLwVO346N0vwHcJqJdVN4ymsTUmQ'
-            echo 'DRIVO_WEB_URL = https:/$()/drivo-blond.vercel.app'
+            echo 'DRIVO_WEB_URL = https:/$()/drivo.kaitechfj.com'
           } > Config.local.xcconfig
       - name: Generate the Xcode project
         run: brew install xcodegen && xcodegen generate
