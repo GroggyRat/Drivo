@@ -23,7 +23,7 @@ function Submit({ uploading }: { uploading: boolean }) {
  * PDF. The PDF goes straight from the browser to Supabase Storage (it can be
  * larger than a server action accepts); the action then saves its path.
  */
-export function DeliveryForm({ tenantId, places, customers }: { tenantId: string; places: Place[]; customers: string[] }) {
+export function DeliveryForm({ tenantId, places, customers, loadUnit = "cartons" }: { tenantId: string; places: Place[]; customers: string[]; loadUnit?: string }) {
   const [place, setPlace] = useState(places[0]?.id ?? "new");
   const [placeName, setPlaceName] = useState(places[0]?.name ?? "");
   const [uploading, setUploading] = useState(false);
@@ -53,9 +53,10 @@ export function DeliveryForm({ tenantId, places, customers }: { tenantId: string
         <input id="customer" name="customer" className="input" list="customer-names" placeholder={placeName || "Customer name"} />
         <datalist id="customer-names">{customers.map((c) => <option key={c} value={c} />)}</datalist>
       </Field>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Field label="Invoice number" htmlFor="reference"><input id="reference" name="reference" className="input" required /></Field>
-        <Field label="Cartons" htmlFor="cartons"><input id="cartons" name="cartons" type="number" min={0} defaultValue={1} className="input" required /></Field>
+        <Field label={loadUnit.charAt(0).toUpperCase() + loadUnit.slice(1)} htmlFor="cartons"><input id="cartons" name="cartons" type="number" min={0} defaultValue={1} className="input" required /></Field>
+        <Field label="Weight (kg)" htmlFor="weightKg"><input id="weightKg" name="weightKg" type="number" min={0} step="0.1" className="input" placeholder="Optional" /></Field>
       </div>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Invoice total (FJD)" htmlFor="total"><input id="total" name="total" className="input" inputMode="decimal" placeholder="Optional" /></Field>

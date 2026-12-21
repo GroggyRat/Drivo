@@ -1,6 +1,7 @@
 {
   "crons": [
     { "path": "/api/integrations/outbox", "schedule": "0 14 * * *" },
-    { "path": "/api/jobs/close-shifts", "schedule": "17 13 * * *" }
+    { "path": "/api/jobs/close-shifts", "schedule": "17 13 * * *" },
+    { "path": "/api/jobs/road-speeds", "schedule": "40 13 * * *" }
   ]
 }

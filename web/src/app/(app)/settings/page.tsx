@@ -6,7 +6,7 @@ import { ROAD_ALERTS_PRICE } from "@/lib/road-alerts";
 import { fuelFormula } from "@/lib/fuel";
 import { requireManager } from "@/lib/tenant";
 import { LocationPicker } from "../locations/LocationPicker";
-import { addDepot, addPerson, saveFuelSettings, saveSpeedSettings, saveVehicle, setDepotActive, resetPassword, setPersonActive, setVehicleActive, updatePerson, disconnectXeroNow, syncXeroNow } from "./actions";
+import { addDepot, addPerson, saveFuelSettings, saveLoadUnit, saveSpeedSettings, saveVehicle, setDepotActive, resetPassword, setPersonActive, setVehicleActive, updatePerson, disconnectXeroNow, syncXeroNow } from "./actions";
 
 export const metadata: Metadata = { title: "Settings" };
 export const dynamic = "force-dynamic";
@@ -37,6 +37,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: SP 
   ]);
   const readOnly = !ctx.isAdmin;
   const s = settings!;
+  const unit: string = s.load_unit ?? "cartons";
 
   return (
     <>
@@ -152,9 +153,24 @@ export default async function SettingsPage({ searchParams }: { searchParams: SP 
                   {(vehicles ?? []).map((v) => (
                     <tr key={v.id}>
                       <td className="font-medium">{v.plate}</td><td>{v.model}</td><td className="capitalize">{v.fuel_type}</td>
-                      <td>{Number(v.fuel_l_per_100km)} L/100 km</td><td>{v.capacity_cartons ? `${v.capacity_cartons} cartons` : ""}</td>
+                      <td>{Number(v.fuel_l_per_100km)} L/100 km</td><td>{[v.capacity_cartons ? `${v.capacity_cartons} ${unit}` : null, v.capacity_kg ? `${Number(v.capacity_kg)} kg` : null].filter(Boolean).join(", ")}</td>
                       <td>{v.active ? <Badge tone="green" icon>In use</Badge> : <Badge tone="grey">Not in use</Badge>}</td>
                       <td className="text-right">
+                        {!readOnly && (
+                          <details className="mb-1 inline-block text-left">
+                            <summary className="btn-secondary btn-sm cursor-pointer list-none">Edit load</summary>
+                            <form action={saveVehicle} className="mt-2 grid w-64 gap-2 rounded-[var(--radius-control)] border border-line bg-white p-3">
+                              <input type="hidden" name="id" value={v.id} />
+                              <input type="hidden" name="plate" value={v.plate} />
+                              <input type="hidden" name="model" value={v.model ?? ""} />
+                              <input type="hidden" name="fuel_type" value={v.fuel_type} />
+                              <input type="hidden" name="fuel_l_per_100km" value={Number(v.fuel_l_per_100km)} />
+                              <Field label={`Capacity (${unit})`} htmlFor={`cap-${v.id}`}><input id={`cap-${v.id}`} name="capacity_cartons" type="number" min="1" defaultValue={v.capacity_cartons ?? ""} className="input" /></Field>
+                              <Field label="Capacity (kg)" htmlFor={`kg-${v.id}`}><input id={`kg-${v.id}`} name="capacity_kg" type="number" min="1" step="1" defaultValue={v.capacity_kg ?? ""} className="input" /></Field>
+                              <SubmitButton>Save</SubmitButton>
+                            </form>
+                          </details>
+                        )}
                         {!readOnly && (
                           <form action={setVehicleActive}>
                             <input type="hidden" name="id" value={v.id} /><input type="hidden" name="active" value={v.active ? "false" : "true"} />
@@ -178,9 +194,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: SP 
                 <Field label="Model" htmlFor="model"><input id="model" name="model" className="input" /></Field>
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Fuel use (L/100 km)" htmlFor="l100"><input id="l100" name="fuel_l_per_100km" type="number" step="0.1" min="0.1" className="input" required /></Field>
-                  <Field label="Capacity (cartons)" htmlFor="cap"><input id="cap" name="capacity_cartons" type="number" min="1" className="input" /></Field>
+                  <Field label={`Capacity (${unit})`} htmlFor="cap"><input id="cap" name="capacity_cartons" type="number" min="1" className="input" /></Field>
                 </div>
+                <Field label="Capacity (kg)" htmlFor="capkg" hint="Optional. Plans keep each vehicle under both limits."><input id="capkg" name="capacity_kg" type="number" min="1" step="1" className="input" /></Field>
                 <SubmitButton>Add vehicle</SubmitButton>
+              </form>
+            </Card>
+          )}
+          {!readOnly && (
+            <Card title="What you carry" className="xl:col-start-2">
+              <form action={saveLoadUnit} className="space-y-3">
+                <Field label="Count loads in" htmlFor="load_unit" hint="Plural, for example cartons, cylinders or drums"><input id="load_unit" name="load_unit" defaultValue={unit} className="input" /></Field>
+                <SubmitButton>Save</SubmitButton>
               </form>
             </Card>
           )}

@@ -81,8 +81,9 @@ export async function addCustomer(formData: FormData) {
 }
 
 /**
- * CSV columns: reference, customer, cartons (customer must already exist in
- * Drivo by name, or is created without a location).
+ * CSV columns: reference, customer, cartons, and optionally weight (kg). The
+ * customer must already exist in Drivo by name, or is created without a
+ * location. Companies that count cylinders or drums can name the column that way.
  */
 export async function importOrders(formData: FormData) {
   const ctx = await requireManager();
@@ -108,7 +109,8 @@ export async function importOrders(formData: FormData) {
     }
     const { error } = await ctx.supabase.from("orders").insert({
       tenant_id: ctx.tenant.id, source: "csv", reference, customer_id: customerId, customer_name: customerName,
-      cartons: Math.max(0, parseInt(r.cartons ?? "0", 10) || 0),
+      cartons: Math.max(0, parseInt(r.cartons ?? r.cylinders ?? r.quantity ?? r.qty ?? "0", 10) || 0),
+      weight_kg: Math.min(99999999, Math.max(0, parseFloat((r.weight_kg ?? r.weight ?? r.kg ?? "0").replace(/[^0-9.]/g, "")) || 0)),
     });
     if (error) problems.push(`Row ${i + 2}: ${error.code === "23505" ? "order number already used" : "not added"}`);
     else added++;
@@ -126,6 +128,7 @@ const deliverySchema = z.object({
   customer: z.string().trim().max(200).optional(),
   reference: z.string().trim().min(1, "Enter the invoice number").max(100),
   cartons: z.coerce.number().int().min(0).max(10000),
+  weightKg: z.coerce.number().min(0).max(9999999).optional().or(z.literal("").transform(() => undefined)),
   total: z.string().trim().optional(),
   notes: z.string().trim().max(500).optional(),
   invoicePath: z.string().optional(),
@@ -187,6 +190,7 @@ export async function addDelivery(formData: FormData) {
     customer_id: customerId,
     customer_name: customerName,
     cartons: d.cartons,
+    weight_kg: d.weightKg ?? 0,
     total_amount: total,
     line_items: d.notes ? [{ description: d.notes, quantity: 1 }] : [],
     invoice_pdf_path: d.invoicePath || null,

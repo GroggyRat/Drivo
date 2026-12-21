@@ -103,6 +103,7 @@ const vehicleSchema = z.object({
   fuel_type: z.enum(["diesel", "petrol", "electric", "hybrid", "lpg"]),
   fuel_l_per_100km: z.coerce.number().positive("Enter fuel use above 0").max(99),
   capacity_cartons: z.coerce.number().int().positive().optional().or(z.literal("").transform(() => undefined)),
+  capacity_kg: z.coerce.number().positive().max(9999999).optional().or(z.literal("").transform(() => undefined)),
 });
 
 export async function saveVehicle(formData: FormData) {
@@ -110,11 +111,20 @@ export async function saveVehicle(formData: FormData) {
   const parsed = vehicleSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) go("vehicles", { error: parsed.error.issues[0].message });
   const id = String(formData.get("id") ?? "");
-  const row = { ...parsed.data!, model: parsed.data!.model || null, capacity_cartons: parsed.data!.capacity_cartons ?? null };
+  const row = { ...parsed.data!, model: parsed.data!.model || null, capacity_cartons: parsed.data!.capacity_cartons ?? null, capacity_kg: parsed.data!.capacity_kg ?? null };
   const { error } = id
     ? await ctx.supabase.from("vehicles").update(row).eq("tenant_id", ctx.tenant.id).eq("id", id)
     : await ctx.supabase.from("vehicles").insert({ ...row, tenant_id: ctx.tenant.id });
   go("vehicles", error ? { error: error.code === "23505" ? "That plate is already in the list" : error.message } : { notice: "saved" });
+}
+
+/** The word for what the company carries: cartons, cylinders, drums. Shown in plans and on routes. */
+export async function saveLoadUnit(formData: FormData) {
+  const ctx = await requireAdmin();
+  const unit = String(formData.get("load_unit") ?? "").trim().toLowerCase();
+  if (!/^[a-z][a-z -]{1,19}$/.test(unit)) go("vehicles", { error: "Use a plural word of 2 to 20 letters, for example cylinders" });
+  const { error } = await ctx.supabase.from("tenant_settings").update({ load_unit: unit }).eq("tenant_id", ctx.tenant.id);
+  go("vehicles", error ? { error: error.message } : { notice: "saved" });
 }
 
 export async function setVehicleActive(formData: FormData) {

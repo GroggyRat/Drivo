@@ -32,7 +32,10 @@ type Route = {
 };
 type Shift = { clock_in_here: boolean; tracking: boolean; shift: { id: string; source: string; started_at: string } | null };
 type Fix = { position: LngLat; accuracy: number; speedMps: number | null; heading: number | null; at: number; kmh: number };
-type Nav = { stopId: string; line: LngLat[]; steps: NavStep[]; fetchedAt: number };
+/** The route the driver is following: line, turns, and (from Drivo's road graph) its edges and traffic delay. */
+type Nav = { stopId: string; line: LngLat[]; steps: NavStep[]; fetchedAt: number; parts: [number, number, number][] | null; delayS: number; durationS: number };
+/** A faster way to the same stop, found because of traffic, waiting for the driver to accept. */
+type Offer = { stopId: string; nav: Nav; savesS: number };
 
 const ROUTE_COLUMNS =
   "id, name, status, vehicle_id, planned_distance_m, geometry_geojson, depot:depots(name, lon, lat), " +
@@ -56,6 +59,7 @@ export function DriverApp({ userId, tenantId, tenantName, driverName, timeZone, 
   }, []);
   const [geoError, setGeoError] = useState<string | null>(null);
   const [nav, setNav] = useState<Nav | null>(null);
+  const [offer, setOffer] = useState<Offer | null>(null);
   const [follow, setFollow] = useState(true);
   const [voice, setVoice] = useState(true);
   const [lastUpload, setLastUpload] = useState<number | null>(null);
@@ -122,7 +126,8 @@ export function DriverApp({ userId, tenantId, tenantName, driverName, timeZone, 
         lastAt = p.timestamp;
         const position: LngLat = [p.coords.longitude, p.coords.latitude];
         const kmh = estimateKmh(recent, { position, at: p.timestamp, accuracy: p.coords.accuracy }, p.coords.speed);
-        if (kmh != null) smoothed = kmh < 3 ? 0 : smoothed === 0 ? kmh : smoothed * 0.5 + kmh * 0.5;
+        // Light smoothing only: a heavier average lagged several km/h behind when speeding up.
+        if (kmh != null) smoothed = kmh < 3 ? 0 : smoothed === 0 ? kmh : smoothed * 0.25 + kmh * 0.75;
         setFix({ position, accuracy: p.coords.accuracy, speedMps: p.coords.speed, heading: p.coords.heading, at: p.timestamp, kmh: smoothed });
       },
       (e) => setGeoError(e.code === e.PERMISSION_DENIED ? "Location is turned off for this website. In Settings, Privacy and Security, Location Services, Safari Websites, choose While Using the App." : "Waiting for a GPS signal."),
@@ -218,7 +223,8 @@ export function DriverApp({ userId, tenantId, tenantName, driverName, timeZone, 
     fixRef.current = fix;
   }, [fix]);
   const nextLon = next?.location.lon, nextLat = next?.location.lat;
-  const fetchNav = useCallback(async () => {
+  /** Directions from here to the next stop. With `compare`, a check for a faster route: offered, not switched to. */
+  const fetchNav = useCallback(async (compare?: Nav) => {
     const fix = fixRef.current;
     if (!navStopId || nextLon == null || nextLat == null || !fix || navInFlight.current) return;
     navInFlight.current = true;
@@ -229,7 +235,10 @@ export function DriverApp({ userId, tenantId, tenantName, driverName, timeZone, 
     const res = await fetch("/api/navigation/route", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ locations: [{ lat: fix.position[1], lon: fix.position[0] }, { lat: nextLat, lon: nextLon }] }),
+      body: JSON.stringify({
+        locations: [{ lat: fix.position[1], lon: fix.position[0] }, { lat: nextLat, lon: nextLon }],
+        drivo: compare?.parts ? { compare: compare.parts } : {},
+      }),
     }).catch(() => null);
     if (!res?.ok) return;
     const body = await res.json();
@@ -238,11 +247,43 @@ export function DriverApp({ userId, tenantId, tenantName, driverName, timeZone, 
     const steps: NavStep[] = r.legs[0].steps.map((s: { maneuver: { location: LngLat; instruction: string; type: string; modifier?: string }; distance: number; name: string }) => ({
       location: s.maneuver.location, instruction: s.maneuver.instruction, type: s.maneuver.type, modifier: s.maneuver.modifier ?? null, distance: s.distance,
     }));
-    setNav({ stopId: navStopId, line: decodePolyline6(r.geometry), steps, fetchedAt: Date.now() });
+    const fresh: Nav = {
+      stopId: navStopId, line: decodePolyline6(r.geometry), steps, fetchedAt: Date.now(),
+      parts: body.drivo?.parts ?? null, delayS: body.drivo?.delayS ?? 0, durationS: r.duration ?? 0,
+    };
+    if (!compare) {
+      setNav(fresh);
+      setOffer(null);
+      return;
+    }
+    const faster = body.drivo?.faster as { savesS: number } | null | undefined;
+    if (faster) setOffer({ stopId: navStopId, nav: fresh, savesS: faster.savesS });
+    else setNav((n) => (n && n.stopId === navStopId ? { ...n, delayS: body.drivo?.delayS ?? n.delayS } : n));
     } finally {
       navInFlight.current = false;
     }
   }, [navStopId, nextLon, nextLat, supabase]);
+
+  // Say it once when a faster route is found.
+  const offerSaves = offer?.savesS;
+  useEffect(() => {
+    if (offerSaves == null || !voice || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(`Faster route found. It saves about ${Math.max(1, Math.round(offerSaves / 60))} minutes.`));
+  }, [offerSaves, voice]);
+
+  // Every minute on the way to a stop, look again with the latest traffic.
+  const navRef = useRef<Nav | null>(null);
+  useEffect(() => {
+    navRef.current = nav;
+  }, [nav]);
+  useEffect(() => {
+    if (!navStopId) return;
+    const t = setInterval(() => {
+      const current = navRef.current;
+      if (current && current.stopId === navStopId && current.parts && Date.now() - current.fetchedAt > 45_000) void fetchNav(current);
+    }, 60_000);
+    return () => clearInterval(t);
+  }, [navStopId, fetchNav]);
 
   const offRoute = useMemo(() => {
     if (!nav || !fix) return false;
@@ -436,6 +477,23 @@ export function DriverApp({ userId, tenantId, tenantName, driverName, timeZone, 
               {voice ? "Mute" : "Unmute"}
             </button>
           </section>
+        )}
+
+        {/* Faster route because of traffic */}
+        {offer && offer.stopId === navStopId && route?.status === "in_progress" && (
+          <section className="rounded-[var(--radius-card)] border-2 border-accent bg-white p-3" aria-live="assertive">
+            <h2 className="font-semibold">Faster route found</h2>
+            <p className="mt-0.5 text-sm text-muted">Traffic on your way. Another road saves about {Math.max(1, Math.round(offer.savesS / 60))} min to {next?.location.name ?? "the next stop"}.</p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button className="btn-primary" onClick={() => { setNav(offer.nav); setOffer(null); }}>Take faster route</button>
+              <button className="btn-secondary" onClick={() => setOffer(null)}>Keep my route</button>
+            </div>
+          </section>
+        )}
+        {!offer && nav && nav.stopId === navStopId && nav.delayS >= 120 && route?.status === "in_progress" && (
+          <p className="rounded-[var(--radius-card)] border border-line bg-white px-3 py-2 text-sm">
+            Traffic adds about {Math.round(nav.delayS / 60)} min. This is still the fastest way.
+          </p>
         )}
 
         {/* Road alert coming up, or the one tapped on the map */}

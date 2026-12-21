@@ -32,7 +32,7 @@ export type XeroContact = {
 export type IngestInvoice =
   | { id: string; status: "VOIDED" | "DELETED" }
   | {
-      id: string; number: string; status: string; date: string | null; currency: string; total: string | null; cartons: number;
+      id: string; number: string; status: string; date: string | null; currency: string; total: string | null; cartons: number; weight_kg: number;
       lines: { sku: string | null; description: string; quantity: number; unit: null }[];
       customer: { id: string; name: string; phone: string | null; address: string | null };
     };
@@ -58,7 +58,8 @@ export function contactAddress(c: XeroContact | undefined): string | null {
  * One Xero invoice as Drivo stores it, or null when it is not for delivery:
  * not a sales invoice, still a draft, no customer, or dated before the
  * company connected. Xero has no cartons, so cartons is the sum of the line
- * quantities, rounded up.
+ * quantities, rounded up. Weight comes from item names that carry one, such
+ * as "LPG 12kg" or "45 KG cylinder": the size times the quantity.
  */
 export function mapInvoice(inv: XeroInvoice, importFrom: string, contacts: Map<string, XeroContact> = new Map()): IngestInvoice | null {
   if (!inv.InvoiceID || (inv.Type && inv.Type !== "ACCREC")) return null;
@@ -81,6 +82,7 @@ export function mapInvoice(inv: XeroInvoice, importFrom: string, contacts: Map<s
     currency: /^[A-Z]{3}$/.test(inv.CurrencyCode ?? "") ? inv.CurrencyCode! : "FJD",
     total: inv.Total == null ? null : Number(inv.Total).toFixed(2),
     cartons: Math.min(100000, Math.ceil(lines.reduce((sum, l) => sum + Math.max(0, l.quantity), 0))),
+    weight_kg: Math.round(lines.reduce((sum, l) => sum + Math.max(0, l.quantity) * (itemKg(l.sku) ?? itemKg(l.description) ?? 0), 0) * 100) / 100,
     lines,
     customer: {
       id: contactId,
@@ -89,6 +91,13 @@ export function mapInvoice(inv: XeroInvoice, importFrom: string, contacts: Map<s
       address: contactAddress(contact),
     },
   };
+}
+
+/** The kilograms in an item name, such as "LPG 12kg" or "45 KG CYL", or null. */
+export function itemKg(name: string | null | undefined): number | null {
+  const m = /(\d+(?:\.\d+)?)\s*kgs?\b/i.exec(name ?? "");
+  const kg = m ? Number(m[1]) : NaN;
+  return kg > 0 && kg <= 2000 ? kg : null;
 }
 
 /** Xero signs each webhook: base64 HMAC-SHA256 of the raw body with the app's webhook key. */

@@ -1,6 +1,10 @@
 import type { LngLat } from "@/lib/geo";
 import { loadRoadGraph, type Path, type RoadGraph, type Snap, type Weight } from "./graph";
-import type { Leg, Objective, PlanRequest, RouteOption, RoutingProvider } from "./types";
+import { splitStops } from "./fleet";
+import { bestOrder, tourCost } from "./order";
+import type { FleetPlan, FleetRequest, Leg, Objective, PlanRequest, RouteOption, RoutingProvider } from "./types";
+
+export { bestOrder };
 
 // Plans routes on Drivo's own road graph (graph.ts), inside the web app. Used
 // when no separate routing server is configured. The three options minimise
@@ -21,7 +25,7 @@ export class RoadGraphRoutingProvider implements RoutingProvider {
     return graph ? new RoadGraphRoutingProvider(graph) : null;
   }
 
-  private snapAll(request: PlanRequest): Snap[] {
+  private snapAll(request: Pick<PlanRequest, "depot" | "stops">): Snap[] {
     const points: LngLat[] = [request.depot, ...request.stops.map((s) => s.position)];
     return points.map((p, i) => {
       const s = this.graph.snap(p);
@@ -34,9 +38,9 @@ export class RoadGraphRoutingProvider implements RoutingProvider {
   }
 
   /** Paths between every pair of points (index 0 is the depot) for one weight. */
-  private matrix(snaps: Snap[], weight: Weight, litres: number) {
+  private matrix(snaps: Snap[], weight: Weight, litres: number, traffic: PlanRequest["traffic"] = null) {
     return snaps.map((from) => {
-      const search = this.graph.search(from, weight, litres);
+      const search = this.graph.search(from, weight, litres, traffic);
       return snaps.map((to) => this.graph.finish(search, to));
     });
   }
@@ -45,7 +49,7 @@ export class RoadGraphRoutingProvider implements RoutingProvider {
     const snaps = this.snapAll(request);
     const litres = request.litresPer100Km ?? 15;
     const matrices = objectives.map((objective) => {
-      const m = this.matrix(snaps, WEIGHT[objective], litres);
+      const m = this.matrix(snaps, WEIGHT[objective], litres, request.traffic);
       unreachable(m, request);
       return m;
     });
@@ -64,7 +68,7 @@ export class RoadGraphRoutingProvider implements RoutingProvider {
     const litres = request.litresPer100Km ?? 15;
     const cache = new Map<number, ReturnType<RoadGraph["search"]>>();
     const path = (a: number, b: number) => {
-      if (!cache.has(a)) cache.set(a, this.graph.search(snaps[a], WEIGHT[objective], litres));
+      if (!cache.has(a)) cache.set(a, this.graph.search(snaps[a], WEIGHT[objective], litres, request.traffic));
       const p = this.graph.finish(cache.get(a)!, snaps[b]);
       if (!p) throw new RoadUnreachableError(noRoadMessage(request, a, b));
       return p;
@@ -72,18 +76,23 @@ export class RoadGraphRoutingProvider implements RoutingProvider {
     return this.build(request, objective, request.stops.map((s) => s.id), path);
   }
 
-  private build(request: PlanRequest, objective: Objective, orderIds: string[], path: (a: number, b: number) => Path): RouteOption {
+  private build(request: Pick<PlanRequest, "depot" | "stops" | "departureAt">, objective: Objective, orderIds: string[], path: (a: number, b: number) => Path): RouteOption {
     const index = new Map(request.stops.map((s, i) => [s.id, i + 1]));
     const byId = new Map(request.stops.map((s) => [s.id, s]));
     const legs: Leg[] = [];
     const etas: string[] = [];
-    const geometry: LngLat[] = [];
+    const outbound: LngLat[] = [];
+    const back: LngLat[] = [];
     const start = new Date(request.departureAt).getTime();
     let clock = start;
     let at = 0;
     const add = (to: number, toStopId: string | null) => {
       const p = path(at, to);
       legs.push({ toStopId, distanceM: Math.round(p.distanceM), durationS: Math.round(p.durationS) });
+      // The way back to the depot is kept apart: drawn as one line with the way
+      // out, a different road home looked like two routes to the same place.
+      const geometry = toStopId === null && orderIds.length ? back : outbound;
+      if (geometry === back && outbound.length) geometry.push(outbound[outbound.length - 1]);
       for (const q of this.graph.line(p)) {
         const last = geometry[geometry.length - 1];
         if (!last || last[0] !== q[0] || last[1] !== q[1]) geometry.push(q);
@@ -106,67 +115,53 @@ export class RoadGraphRoutingProvider implements RoutingProvider {
       durationS,
       etas,
       returnAt: new Date(start + durationS * 1000).toISOString(),
-      geometry: simplify(geometry, 4),
+      geometry: simplify(outbound, 4),
+      returnGeometry: simplify(back, 4),
       source: this.source,
     };
   }
+
+  async planFleet(request: FleetRequest): Promise<FleetPlan> {
+    const snaps = this.snapAll(request);
+    // Fuel is ranked at the fleet's average consumption; each route's own fuel is worked out later.
+    const litres = request.vehicles.reduce((s, v) => s + v.litresPer100Km, 0) / Math.max(request.vehicles.length, 1) || 15;
+    const timePaths = this.matrix(snaps, "time", litres, request.traffic);
+    unreachable(timePaths, request);
+    const weight = WEIGHT[request.objective];
+    const costPaths = weight === "time" ? timePaths : this.matrix(snaps, weight, litres, request.traffic);
+    const time = timePaths.map((row) => row.map((p) => p?.durationS ?? Infinity));
+    const cost = costPaths.map((row) => row.map((p) => p?.cost ?? Infinity));
+    const stops = request.stops;
+    const solution = splitStops({
+      time,
+      cost,
+      serviceS: [0, ...stops.map((s) => s.serviceS)],
+      cartons: [0, ...stops.map((s) => s.cartons ?? 0)],
+      kg: [0, ...stops.map((s) => s.weightKg ?? 0)],
+      positions: [request.depot, ...stops.map((s) => s.position)],
+      vehicles: request.vehicles,
+    });
+    const routes = solution.routes
+      .map((order, w) => ({ order, vehicleId: request.vehicles[w].id }))
+      .filter((r) => r.order.length > 0)
+      .map(({ order, vehicleId }) => ({
+        vehicleId,
+        option: this.build(request, request.objective, order.map((i) => stops[i - 1].id), (a, b) => costPaths[a][b]!),
+      }));
+    return { routes, unassigned: solution.unassigned.map((i) => stops[i - 1].id) };
+  }
 }
 
-function noRoadMessage(request: PlanRequest, a: number, b: number) {
+function noRoadMessage(request: Pick<PlanRequest, "depot" | "stops">, a: number, b: number) {
   const name = (i: number) => (i === 0 ? "the depot" : `stop ${i}`);
   void request;
   return `There is no road from ${name(a)} to ${name(b)}. Stops on different islands need a route each.`;
 }
 
-function unreachable(m: (Path | null)[][], request: PlanRequest) {
+function unreachable(m: (Path | null)[][], request: Pick<PlanRequest, "depot" | "stops">) {
   for (let i = 1; i < m.length; i++) {
     if (!m[0][i] || !m[i][0]) throw new RoadUnreachableError(noRoadMessage(request, m[0][i] ? i : 0, m[0][i] ? 0 : i));
   }
-}
-
-function tourCost(cost: number[][], order: number[]) {
-  let total = 0, prev = 0;
-  for (const i of order) { total += cost[prev][i]; prev = i; }
-  return total + cost[prev][0];
-}
-
-/** Visiting order (indices 1..n) for a round trip from 0, on an asymmetric cost matrix. */
-export function bestOrder(cost: number[][]): number[] {
-  const n = cost.length - 1;
-  if (n <= 0) return [];
-  const tour = (order: number[]) => tourCost(cost, order);
-  // Nearest neighbour from the depot.
-  const left = new Set(Array.from({ length: n }, (_, i) => i + 1));
-  let order: number[] = [];
-  let at = 0;
-  while (left.size) {
-    let best = -1;
-    for (const i of left) if (best < 0 || cost[at][i] < cost[at][best]) best = i;
-    order.push(best); left.delete(best); at = best;
-  }
-  // Improve with 2-opt (reverse a run) and or-opt (move one stop), until neither helps.
-  let current = tour(order);
-  for (let improved = true; improved;) {
-    improved = false;
-    for (let i = 0; i < n - 1; i++) {
-      for (let j = i + 1; j < n; j++) {
-        const candidate = [...order.slice(0, i), ...order.slice(i, j + 1).reverse(), ...order.slice(j + 1)];
-        const c = tour(candidate);
-        if (c + 1e-6 < current) { order = candidate; current = c; improved = true; }
-      }
-    }
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < n; j++) {
-        if (i === j) continue;
-        const candidate = [...order];
-        const [s] = candidate.splice(i, 1);
-        candidate.splice(j, 0, s);
-        const c = tour(candidate);
-        if (c + 1e-6 < current) { order = candidate; current = c; improved = true; }
-      }
-    }
-  }
-  return order;
 }
 
 /** Douglas-Peucker in metres, to keep long road lines small. */

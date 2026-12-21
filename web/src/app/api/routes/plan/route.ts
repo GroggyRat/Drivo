@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { loadPlanInputs, toPlanRequest, withFuel, OBJECTIVE_ORDER } from "@/lib/planning";
-import { getRoutingProvider } from "@/lib/routing";
+import { getRoutingProvider, trafficFor } from "@/lib/routing";
 import { getContext } from "@/lib/tenant";
 
 const body = z.object({
@@ -20,8 +20,15 @@ export async function POST(request: Request) {
   try {
     const inputs = await loadPlanInputs(ctx.supabase, ctx.tenant, parsed.data);
     const provider = getRoutingProvider();
-    const options = await provider.plan(toPlanRequest(inputs, parsed.data.departureAt), OBJECTIVE_ORDER);
-    return NextResponse.json({ source: provider.source, depot: inputs.depot, stops: inputs.stops, options: options.map((o) => withFuel(o, inputs)) });
+    const traffic = await trafficFor(ctx.tenant, parsed.data.departureAt);
+    const options = await provider.plan({ ...toPlanRequest(inputs, parsed.data.departureAt), traffic: traffic?.traffic }, OBJECTIVE_ORDER);
+    return NextResponse.json({
+      source: provider.source,
+      depot: inputs.depot,
+      stops: inputs.stops,
+      options: options.map((o) => withFuel(o, inputs)),
+      traffic: traffic ? { liveRoads: traffic.liveRoads, usualRoads: traffic.usualRoads } : null,
+    });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 422 });
   }

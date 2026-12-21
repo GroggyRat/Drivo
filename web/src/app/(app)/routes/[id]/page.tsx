@@ -117,6 +117,7 @@ export default async function RoutePage({ params, searchParams }: { params: Prom
             depot={{ name: route.depot?.name ?? "Depot", position: [route.depot?.lon, route.depot?.lat] }}
             stops={stops.map((s) => ({ id: s.id, sequence: s.sequence, name: s.location.name, position: [s.location.lon, s.location.lat], done: !["scheduled", "arrived"].includes(s.status) }))}
             line={(route.geometry_geojson as { coordinates: [number, number][] } | null)?.coordinates ?? []}
+            returnLine={(route.return_geometry_geojson as { coordinates: [number, number][] } | null)?.coordinates ?? []}
           />
         </Card>
         <Card title="Stops" bodyClassName="p-0">

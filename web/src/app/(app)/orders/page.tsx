@@ -28,6 +28,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
   type Row = { id: string; reference: string; source: string; invoice_pdf_path: string | null; customer_name: string; cartons: number; total_amount: string | null; currency: string; delivery_status: string; confirmed_at: string | null; created_at: string; customer: { id: string; location: { name: string; status: string } | null } | null };
   const rows = (data ?? []) as unknown as Row[];
   const { data: xero } = await ctx.supabase.from("xero_connections").select("org_name").eq("tenant_id", ctx.tenant.id).maybeSingle();
+  const { data: loadSetting } = await ctx.supabase.from("tenant_settings").select("load_unit").eq("tenant_id", ctx.tenant.id).maybeSingle();
+  const loadUnit: string = loadSetting?.load_unit ?? "cartons";
   const located = (r: Row) => r.customer?.location?.status === "approved";
   const ready = rows.filter((r) => ["ready", "failed"].includes(r.delivery_status) && located(r));
   const needsPin = rows.filter((r) => ["ready", "failed"].includes(r.delivery_status) && !located(r));
@@ -83,13 +85,14 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
               tenantId={ctx.tenant.id}
               places={(places ?? []).map((p) => ({ id: p.id, name: p.name, lon: Number(p.lon), lat: Number(p.lat) }))}
               customers={[...new Set((customers ?? []).map((c) => c.name as string))]}
+              loadUnit={loadUnit}
             />
           </Card>
         </div>
       ) : tab === "import" ? (
         <Card title="Import orders from a spreadsheet">
           <form action={importOrders} className="space-y-4">
-            <p className="text-sm text-muted">Save the spreadsheet as CSV with the columns <strong>reference</strong>, <strong>customer</strong> and <strong>cartons</strong>. New customer names are added without a location.</p>
+            <p className="text-sm text-muted">Save the spreadsheet as CSV with the columns <strong>reference</strong>, <strong>customer</strong> and <strong>{loadUnit === "cartons" ? "cartons" : `cartons (or ${loadUnit})`}</strong>, and if you have it <strong>weight</strong> in kg. New customer names are added without a location.</p>
             <Field label="CSV file" htmlFor="file"><input id="file" name="file" type="file" accept=".csv,text/csv" className="input py-2" required /></Field>
             <SubmitButton pendingLabel="Importing">Import orders</SubmitButton>
           </form>
@@ -101,7 +104,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: SP })
           ) : (
             <TableWrap>
               <table className="data-table">
-                <thead><tr><th scope="col">Invoice or order</th><th scope="col">Customer</th><th scope="col">Cartons</th><th scope="col">Value</th><th scope="col">Received</th><th scope="col">From</th><th scope="col">Location</th><th scope="col">Invoice</th><th scope="col">Status</th></tr></thead>
+                <thead><tr><th scope="col">Invoice or order</th><th scope="col">Customer</th><th scope="col" className="capitalize">{loadUnit}</th><th scope="col">Value</th><th scope="col">Received</th><th scope="col">From</th><th scope="col">Location</th><th scope="col">Invoice</th><th scope="col">Status</th></tr></thead>
                 <tbody>
                   {list.map((r) => (
                     <tr key={r.id}>

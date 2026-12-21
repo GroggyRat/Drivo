@@ -18,6 +18,7 @@ export type StopMetaClient = {
   reference: string | null;
   customer: string | null;
   cartons: number;
+  weightKg?: number;
   position: LngLat;
 };
 
@@ -29,6 +30,8 @@ export type OptionClient = {
   etas: string[];
   returnAt: string;
   geometry: LngLat[];
+  /** The way back to the depot, drawn dashed and faint. */
+  returnGeometry?: LngLat[];
   source: "routing_server" | "road_graph" | "estimate";
   fuel: { litres: number; cost: number | null; formula: string; currency: string } | null;
 };
@@ -48,7 +51,9 @@ export function RouteReview({
   timeZone,
   step,
   onStepChange,
+  loadUnit = "cartons",
 }: {
+  loadUnit?: string;
   routeId?: string | null;
   depot: { id: string; name: string; position: LngLat };
   stops: StopMetaClient[];
@@ -113,6 +118,7 @@ export function RouteReview({
       durationS: current.durationS,
       fuelLitres: current.fuel?.litres ?? null,
       geometry: current.geometry,
+      returnGeometry: current.returnGeometry ?? null,
       stops: current.order.map((k, i) => ({ locationId: meta.get(k)!.locationId, orderId: meta.get(k)!.orderId, eta: current.etas[i] })),
       send,
     });
@@ -172,7 +178,7 @@ export function RouteReview({
 
       <div className="grid gap-5 xl:grid-cols-[1fr_420px]">
         <Card title="Map" bodyClassName="p-0">
-          <MapView markers={markers} lines={[{ id: "route", coordinates: current.geometry }]} height={480} fitKey={current.order.join()} ariaLabel="Route map" />
+          <MapView markers={markers} lines={routeLines(current.geometry, current.returnGeometry)} height={480} fitKey={current.order.join()} ariaLabel="Route map" />
         </Card>
 
         {showReview ? (
@@ -202,7 +208,7 @@ export function RouteReview({
                     <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-white">{i + 1}</span>
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium">{s.name}</p>
-                      <p className="truncate text-xs text-muted">{[s.reference, s.cartons ? `${s.cartons} cartons` : null].filter(Boolean).join(", ")}</p>
+                      <p className="truncate text-xs text-muted">{[s.reference, s.cartons ? `${s.cartons} ${loadUnit}` : null].filter(Boolean).join(", ")}</p>
                     </div>
                     <span className="text-sm">{formatTime(current.etas[i], timeZone)}</span>
                     <div className="flex">
@@ -274,4 +280,12 @@ export function RouteReview({
       </div>
     </div>
   );
+}
+
+/** The way out as the route; the way back to the depot dashed and grey, so a different road home does not read as a second route. */
+export function routeLines(out: LngLat[], back?: LngLat[] | null, color?: string) {
+  const lines: { id: string; coordinates: LngLat[]; color?: string; dashed?: boolean; opacity?: number; width?: number }[] = [];
+  if (back && back.length > 1) lines.push({ id: `${color ?? "route"}-back`, coordinates: back, color: "#5D6B82", dashed: true, opacity: 0.7, width: 3 });
+  if (out.length > 1) lines.push({ id: color ?? "route", coordinates: out, color });
+  return lines;
 }

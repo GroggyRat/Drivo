@@ -217,8 +217,10 @@ describe("drivers", () => {
       speedEvents: await count(q, "select count(*) from public.speed_events"),
       batches: await count(q, "select count(*) from public.gps_batches"),
       segmentSpeeds: await count(q, "select count(*) from public.segment_speeds"),
+      roadSpeeds: await count(q, "select count(*) from public.road_speeds"),
+      roadSpeedDays: await count(q, "select count(*) from public.road_speed_days"),
     }));
-    expect(d1).toEqual({ people: [A.driver1], shifts: 1, trips: 1, speedEvents: 1, batches: 1, segmentSpeeds: 0 });
+    expect(d1).toEqual({ people: [A.driver1], shifts: 1, trips: 1, speedEvents: 1, batches: 1, segmentSpeeds: 0, roadSpeeds: 0, roadSpeedDays: 0 });
     const d2 = await asUser(client, A.driver2, async (q) => count(q, "select count(*) from public.speed_events"));
     expect(d2).toBe(0);
   });

@@ -17,6 +17,7 @@ const saveSchema = z.object({
   durationS: z.number(),
   fuelLitres: z.number().nullish(),
   geometry: z.array(z.tuple([z.number(), z.number()])).min(2),
+  returnGeometry: z.array(z.tuple([z.number(), z.number()])).nullish(),
   stops: z.array(z.object({ locationId: z.string().uuid(), orderId: z.string().uuid().nullish(), eta: z.string().nullish() })).min(1),
   send: z.boolean(),
 });
@@ -45,6 +46,7 @@ export async function saveRoute(input: SaveRouteInput): Promise<{ id?: string; e
       planned_duration_s: Math.round(d.durationS),
       fuel_estimate_l: d.fuelLitres ?? null,
       geometry: { type: "LineString", coordinates: d.geometry },
+      return_geometry: d.returnGeometry && d.returnGeometry.length >= 2 ? { type: "LineString", coordinates: d.returnGeometry } : null,
       stops: d.stops.map((s) => ({ location_id: s.locationId, order_id: s.orderId ?? null, planned_eta: s.eta ?? null })),
     },
   });

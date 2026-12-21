@@ -4,7 +4,7 @@ import { formatDate, formatDistance, formatDuration, formatTime, todayIn } from 
 import { estimateFuel, fuelFormula } from "@/lib/fuel";
 import { boundsOf, haversine } from "@/lib/geo";
 import { linkSecret, sign, signedHeaders, verify } from "@/lib/hmac";
-import { contactAddress, contactPhone, decryptTokens, encryptTokens, jwtClaim, mapInvoice, validXeroSignature, xeroDate, type XeroInvoice } from "@/lib/integrations/xero-core";
+import { contactAddress, contactPhone, decryptTokens, encryptTokens, itemKg, jwtClaim, mapInvoice, validXeroSignature, xeroDate, type XeroInvoice } from "@/lib/integrations/xero-core";
 import { createHmac } from "node:crypto";
 import { signInEmail } from "@/lib/email-core";
 import { estimateKmh, type SpeedSample } from "@/app/driver/navigation";
@@ -149,10 +149,16 @@ describe("Xero", () => {
 
   it("turns an approved sales invoice into a delivery, with cartons from the quantities", () => {
     expect(mapInvoice(invoice, "2026-11-10", new Map([["c-1", contact]]))).toEqual({
-      id: "inv-1", number: "INV-0042", status: "AUTHORISED", date: "2026-11-13T00:00:00Z", currency: "FJD", total: "184.50", cartons: 9,
+      id: "inv-1", number: "INV-0042", status: "AUTHORISED", date: "2026-11-13T00:00:00Z", currency: "FJD", total: "184.50", cartons: 9, weight_kg: 60,
       lines: [{ sku: "RICE-10", description: "Rice 10 kg", quantity: 6, unit: null }, { sku: null, description: "Oil 4 L", quantity: 2.5, unit: null }],
       customer: { id: "c-1", name: "Samabula Mini Mart Ltd", phone: "+679 9990142", address: "14 Ratu Mara Road, Samabula, Suva" },
     });
+  });
+
+  it("reads weight from item names such as LPG 12kg, times the quantity", () => {
+    expect([itemKg("LPG 12kg"), itemKg("45 KG cylinder"), itemKg("CYL-4.5KG"), itemKg("Oil 4 L"), itemKg("Kg bag")]).toEqual([12, 45, 4.5, null, null]);
+    const gas = mapInvoice({ ...invoice, LineItems: [{ Description: "LPG refill", ItemCode: "LPG12KG", Quantity: 4 }, { Description: "LPG 45kg", Quantity: 2 }] }, "2026-11-10");
+    expect(gas).toMatchObject({ cartons: 6, weight_kg: 138 });
   });
 
   it("uses the invoice's own customer name when the contact was not fetched", () => {

@@ -1,5 +1,6 @@
 import { haversine, type LngLat } from "@/lib/geo";
-import type { Objective, PlanRequest, RouteOption, RoutingProvider, Leg } from "./types";
+import { splitStops } from "./fleet";
+import type { FleetPlan, FleetRequest, Leg, Objective, PlanRequest, RouteOption, RoutingProvider } from "./types";
 
 // Straight-line estimates, for when the routing server is not connected
 // (local development and previews). Distances are great-circle distance x a
@@ -59,7 +60,7 @@ export function orderStops(points: LngLat[]): number[] {
   return order;
 }
 
-export function buildOption(request: PlanRequest, orderIds: string[], objective: Objective): RouteOption {
+export function buildOption(request: Pick<PlanRequest, "depot" | "stops" | "departureAt">, orderIds: string[], objective: Objective): RouteOption {
   const byId = new Map(request.stops.map((s) => [s.id, s]));
   const legs: Leg[] = [];
   const etas: string[] = [];
@@ -79,7 +80,7 @@ export function buildOption(request: PlanRequest, orderIds: string[], objective:
   const back = legCost(from, request.depot);
   legs.push({ toStopId: null, distanceM: Math.round(back.distanceM), durationS: Math.round(back.durationS) });
   clock += back.durationS * 1000;
-  geometry.push(request.depot);
+  const returnGeometry: LngLat[] = [from, request.depot];
   const start = new Date(request.departureAt).getTime();
   const durationS = Math.round((clock - start) / 1000);
   return {
@@ -91,6 +92,7 @@ export function buildOption(request: PlanRequest, orderIds: string[], objective:
     etas,
     returnAt: new Date(start + durationS * 1000).toISOString(),
     geometry,
+    returnGeometry,
     source: "estimate",
   };
 }
@@ -107,5 +109,27 @@ export class EstimateRoutingProvider implements RoutingProvider {
 
   async sequence(request: PlanRequest, objective: Objective) {
     return buildOption(request, request.stops.map((s) => s.id), objective);
+  }
+
+  async planFleet(request: FleetRequest): Promise<FleetPlan> {
+    const points = [request.depot, ...request.stops.map((s) => s.position)];
+    const time = points.map((a) => points.map((b) => legCost(a, b).durationS));
+    const cost = request.objective === "fastest" ? time : points.map((a) => points.map((b) => legCost(a, b).distanceM));
+    const solution = splitStops({
+      time,
+      cost,
+      serviceS: [0, ...request.stops.map((s) => s.serviceS)],
+      cartons: [0, ...request.stops.map((s) => s.cartons ?? 0)],
+      kg: [0, ...request.stops.map((s) => s.weightKg ?? 0)],
+      positions: points,
+      vehicles: request.vehicles,
+    });
+    return {
+      routes: solution.routes
+        .map((order, w) => ({ order, vehicleId: request.vehicles[w].id }))
+        .filter((r) => r.order.length)
+        .map((r) => ({ vehicleId: r.vehicleId, option: buildOption(request, r.order.map((i) => request.stops[i - 1].id), request.objective) })),
+      unassigned: solution.unassigned.map((i) => request.stops[i - 1].id),
+    };
   }
 }

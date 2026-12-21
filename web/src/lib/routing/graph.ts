@@ -19,6 +19,13 @@ export type PathPart = { edge: number; fromM: number; toM: number };
 
 export type Path = { parts: PathPart[]; distanceM: number; durationS: number; cost: number };
 
+/**
+ * Speeds seen on the road (km/h by edge), from the company's own vehicles:
+ * live in the last minutes, else the usual speed for this weekday and hour.
+ * Edges without a reading keep the road's normal speed.
+ */
+export type Traffic = { readonly kmh: ReadonlyMap<number, number> };
+
 const R = 6_371_008.8;
 const RAD = Math.PI / 180;
 const CELL = 0.02; // degrees, for the snapping grid
@@ -133,8 +140,20 @@ export class RoadGraph {
     return this.names[this.eName[e]] ?? "";
   }
 
-  edgeSeconds(e: number, metresAlong = this.eLen[e]) {
-    return metresAlong / (this.eSpeed[e] / 3.6);
+  /** Seconds to drive `metresAlong` of an edge, at the traffic speed when there is one. */
+  edgeSeconds(e: number, metresAlong = this.eLen[e], traffic?: Traffic | null) {
+    const kmh = traffic?.kmh.get(e) ?? this.eSpeed[e];
+    return metresAlong / (Math.max(kmh, 3) / 3.6);
+  }
+
+  /** The road's normal speed, km/h. */
+  edgeSpeed(e: number) {
+    return this.eSpeed[e];
+  }
+
+  /** Seconds to drive a whole path with the given traffic. */
+  pathSeconds(path: Path, traffic?: Traffic | null) {
+    return path.parts.reduce((sum, p) => sum + this.edgeSeconds(p.edge, Math.abs(p.toM - p.fromM), traffic), 0);
   }
 
   /** Nearest point on a drivable road, within `maxM` metres. */
@@ -177,9 +196,9 @@ export class RoadGraph {
     return found;
   }
 
-  private cost(e: number, metresAlong: number, weight: Weight, litresPer100Km: number) {
+  private cost(e: number, metresAlong: number, weight: Weight, litresPer100Km: number, traffic?: Traffic | null) {
     if (weight === "distance") return metresAlong;
-    const seconds = this.edgeSeconds(e, metresAlong);
+    const seconds = this.edgeSeconds(e, metresAlong, traffic);
     if (weight === "time") return seconds;
     // Fuel in millilitres: distance at the vehicle's L/100 km, plus idling at about 1 L per hour.
     return (metresAlong * litresPer100Km) / 100 + seconds / 3.6;
@@ -189,7 +208,7 @@ export class RoadGraph {
    * Least-cost paths from one snapped point to every node. Returns per-node
    * cost, distance and time, and the half-edge used to arrive.
    */
-  search(from: Snap, weight: Weight, litresPer100Km = 15) {
+  search(from: Snap, weight: Weight, litresPer100Km = 15, traffic: Traffic | null = null) {
     const N = this.nodeCount;
     const cost = new Float64Array(N).fill(Infinity);
     const dist = new Float64Array(N);
@@ -200,9 +219,9 @@ export class RoadGraph {
     const e = from.edge;
     const len = this.eLen[e];
     const seed = (node: number, metresAlong: number, dir: number) => {
-      const c = this.cost(e, metresAlong, weight, litresPer100Km);
+      const c = this.cost(e, metresAlong, weight, litresPer100Km, traffic);
       if (c < cost[node]) {
-        cost[node] = c; dist[node] = metresAlong; time[node] = this.edgeSeconds(e, metresAlong);
+        cost[node] = c; dist[node] = metresAlong; time[node] = this.edgeSeconds(e, metresAlong, traffic);
         viaEdge[node] = -2 - e; viaDir[node] = dir; // -2 - e marks the starting edge
         heap.push(node, c);
       }
@@ -216,15 +235,15 @@ export class RoadGraph {
         const edge = this.outEdge[k];
         const dir = this.outDir[k];
         const v = dir === 1 ? this.eTo[edge] : this.eFrom[edge];
-        const nc = c + this.cost(edge, this.eLen[edge], weight, litresPer100Km);
+        const nc = c + this.cost(edge, this.eLen[edge], weight, litresPer100Km, traffic);
         if (nc < cost[v]) {
-          cost[v] = nc; dist[v] = dist[u] + this.eLen[edge]; time[v] = time[u] + this.edgeSeconds(edge);
+          cost[v] = nc; dist[v] = dist[u] + this.eLen[edge]; time[v] = time[u] + this.edgeSeconds(edge, this.eLen[edge], traffic);
           viaEdge[v] = edge; viaDir[v] = dir;
           heap.push(v, nc);
         }
       }
     }
-    return { from, weight, litresPer100Km, cost, dist, time, viaEdge, viaDir };
+    return { from, weight, litresPer100Km, traffic, cost, dist, time, viaEdge, viaDir };
   }
 
   /** Best way to finish at a snapped point, given a finished search. */
@@ -234,12 +253,12 @@ export class RoadGraph {
     let best: Path | null = null;
     const consider = (node: number, metresAlong: number, dir: 1 | -1) => {
       if (!Number.isFinite(s.cost[node])) return;
-      const c = s.cost[node] + this.cost(e, metresAlong, s.weight, s.litresPer100Km);
+      const c = s.cost[node] + this.cost(e, metresAlong, s.weight, s.litresPer100Km, s.traffic);
       if (best && c >= best.cost) return;
       const parts = this.unwind(s, node);
       if (!parts) return;
-      parts.push({ edge: e, fromM: dir === 1 ? 0 : len, toM: dir === 1 ? to.along : to.along });
-      best = { parts, cost: c, distanceM: s.dist[node] + metresAlong, durationS: s.time[node] + this.edgeSeconds(e, metresAlong) };
+      parts.push({ edge: e, fromM: dir === 1 ? 0 : len, toM: to.along });
+      best = { parts, cost: c, distanceM: s.dist[node] + metresAlong, durationS: s.time[node] + this.edgeSeconds(e, metresAlong, s.traffic) };
     };
     if (this.eFlags[e] & 1) consider(this.eFrom[e], to.along, 1);
     if (this.eFlags[e] & 2) consider(this.eTo[e], len - to.along, -1);
@@ -249,8 +268,8 @@ export class RoadGraph {
       const forward = to.along >= f.along;
       if ((forward && this.eFlags[e] & 1) || (!forward && this.eFlags[e] & 2)) {
         const m = Math.abs(to.along - f.along);
-        const c = this.cost(e, m, s.weight, s.litresPer100Km);
-        if (!best || c < (best as Path).cost) best = { parts: [{ edge: e, fromM: f.along, toM: to.along }], cost: c, distanceM: m, durationS: this.edgeSeconds(e, m) };
+        const c = this.cost(e, m, s.weight, s.litresPer100Km, s.traffic);
+        if (!best || c < (best as Path).cost) best = { parts: [{ edge: e, fromM: f.along, toM: to.along }], cost: c, distanceM: m, durationS: this.edgeSeconds(e, m, s.traffic) };
       }
     }
     return best;

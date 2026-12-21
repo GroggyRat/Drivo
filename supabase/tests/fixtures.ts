@@ -118,6 +118,9 @@ function tenantSql(p: "a" | "b"): string {
       ('${t.tenant}', 'xero-org-${p}', '${name} Ltd', 'encrypted-tokens-${p}', current_date - 3);
     insert into public.segment_speeds (tenant_id, osm_way_id, forward, weekday, hour, sample_count, mean_speed_kmh) values
       ('${t.tenant}', 1000, true, 1, 8, 20, 32.5);
+    insert into public.road_speed_days (tenant_id, graph_version, day, fixes) values ('${t.tenant}', 'test-graph', current_date - 1, 20);
+    insert into public.road_speeds (tenant_id, graph_version, edge, weekday, hour, samples, sum_kmh) values
+      ('${t.tenant}', 'test-graph', 1000, 1, 8, 20, 650);
 
     insert into public.integration_outbox (tenant_id, provider, event, target_id, payload) values
       ('${t.tenant}', 'billzilla', 'delivery.updated', 'BZ-I-${p}1', '{}');

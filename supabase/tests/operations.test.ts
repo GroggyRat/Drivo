@@ -71,6 +71,41 @@ describe("planning routes", () => {
   });
 });
 
+describe("the way back to the depot", () => {
+  it("is stored apart from the way out", async () => {
+    const id = await save(A.dispatcher, route([{ location_id: A.shop2 }], {
+      name: "With a return line",
+      return_geometry: { type: "LineString", coordinates: [[178.4519, -18.1416], [178.4419, -18.1426]] },
+    }));
+    const row = (await client.query("select geometry_geojson, return_geometry_geojson from public.routes where id = $1", [id])).rows[0];
+    expect(row.geometry_geojson.coordinates).toHaveLength(2);
+    expect(row.return_geometry_geojson.coordinates[1]).toEqual([178.4419, -18.1426]);
+    await client.query("delete from public.routes where id = $1", [id]);
+  });
+});
+
+describe("road speeds", () => {
+  const rows = [{ edge: 7, weekday: 2, hour: 8, samples: 4, sum_kmh: 100 }];
+  it("adds a day once, and adds to what is there", async () => {
+    const first = await asService(client, async (q) => (await q.query("select public.add_road_speeds($1, 'v1', '2026-12-01', $2) as ok", [A.tenant, JSON.stringify(rows)])).rows[0].ok, { commit: true });
+    const again = await asService(client, async (q) => (await q.query("select public.add_road_speeds($1, 'v1', '2026-12-01', $2) as ok", [A.tenant, JSON.stringify(rows)])).rows[0].ok, { commit: true });
+    await asService(client, async (q) => q.query("select public.add_road_speeds($1, 'v1', '2026-12-08', $2)", [A.tenant, JSON.stringify(rows)]), { commit: true });
+    expect([first, again]).toEqual([true, false]);
+    const r = (await client.query("select samples, sum_kmh from public.road_speeds where tenant_id = $1 and graph_version = 'v1' and edge = 7", [A.tenant])).rows[0];
+    expect(r).toEqual({ samples: 8, sum_kmh: 200 });
+  });
+
+  it("only the server can add them", async () => {
+    await expectDenied(asUser(client, A.admin, (q) => q.query("select public.add_road_speeds($1, 'v1', '2026-12-02', '[]')", [A.tenant])));
+    await expectDenied(asUser(client, A.admin, (q) => q.query("insert into public.road_speeds (tenant_id, graph_version, edge, weekday, hour, samples, sum_kmh) values ($1, 'v1', 1, 1, 1, 1, 1)", [A.tenant])));
+  });
+
+  it("a manager reads their own company's speeds", async () => {
+    const seen = await asUser(client, A.dispatcher, (q) => count(q, "select count(*) from public.road_speeds where graph_version = 'v1'"));
+    expect(seen).toBe(1);
+  });
+});
+
 describe("a driver's day", () => {
   let routeId: string;
   let stop1: string;

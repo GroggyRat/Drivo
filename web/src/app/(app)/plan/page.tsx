@@ -14,19 +14,20 @@ export default async function PlanPage() {
   const [{ data: orders }, lists] = await Promise.all([
     ctx.supabase
       .from("orders")
-      .select("id, reference, source, customer_name, cartons, total_amount, currency, delivery_status, confirmed_at, customer:customers(id, location:locations(id, name, status))")
+      .select("id, reference, source, customer_name, cartons, weight_kg, total_amount, currency, delivery_status, confirmed_at, customer:customers(id, location:locations(id, name, status))")
       .eq("tenant_id", ctx.tenant.id)
       .in("delivery_status", ["ready", "failed"])
       .order("confirmed_at", { ascending: true, nullsFirst: false }),
     loadPlanningLists(ctx),
   ]);
-  type Row = { id: string; reference: string; source: string; customer_name: string; cartons: number; total_amount: string | null; currency: string; delivery_status: string; confirmed_at: string | null; customer: { id: string; location: { id: string; name: string; status: string } | null } | null };
+  type Row = { id: string; reference: string; source: string; customer_name: string; cartons: number; weight_kg: number | string | null; total_amount: string | null; currency: string; delivery_status: string; confirmed_at: string | null; customer: { id: string; location: { id: string; name: string; status: string } | null } | null };
   const planOrders: PlanOrder[] = ((orders ?? []) as unknown as Row[]).map((o) => ({
     id: o.id,
     reference: o.reference,
     source: o.source,
     customer: o.customer_name,
     cartons: o.cartons,
+    weightKg: Number(o.weight_kg ?? 0),
     total: o.total_amount,
     currency: o.currency,
     status: o.delivery_status,
@@ -39,7 +40,7 @@ export default async function PlanPage() {
     <>
       <PageHeader
         title="Plan route"
-        description="Choose invoices, compare three route options, then assign a driver and vehicle."
+        description="Choose invoices and vehicles. One vehicle: compare three route options. Several: Drivo splits the invoices between them."
         actions={!ctx.tenant.billzilla_enabled && <Link href="/orders?tab=add" className="btn-secondary">Add delivery</Link>}
       />
       <PlanFlow
@@ -51,6 +52,7 @@ export default async function PlanPage() {
         today={todayIn(ctx.tenant.time_zone)}
         timeZone={ctx.tenant.time_zone}
         billzilla={ctx.tenant.billzilla_enabled}
+        loadUnit={lists.loadUnit}
       />
     </>
   );

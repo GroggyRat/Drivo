@@ -84,6 +84,12 @@ class PointBatcherTest {
 }
 
 class SpeedMonitorTest {
+    @Test fun `rounds the speed to the nearest km per hour`() {
+        assertEquals(60, SpeedMonitor().onFix(fix(0, mps = 59.9 / 3.6), 50).speedKmh)
+        assertEquals(59, SpeedMonitor().onFix(fix(0, mps = 59.4 / 3.6), 50).speedKmh)
+    }
+
+
     @Test fun `alerts after 10 seconds over the limit`() {
         val s = SpeedMonitor()
         val over = 60 / 3.6

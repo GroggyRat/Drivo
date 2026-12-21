@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { FleetReview, type FleetRouteClient } from "@/components/planning/FleetReview";
 import { RouteReview, type OptionClient, type StopMetaClient } from "@/components/planning/RouteReview";
 import { Badge, Card, EmptyState, Field, Notice, TableWrap } from "@/components/ui";
 import { formatDate, formatMoney } from "@/lib/format";
@@ -13,6 +14,7 @@ export type PlanOrder = {
   source: string;
   customer: string;
   cartons: number;
+  weightKg: number;
   total: string | null;
   currency: string;
   status: string;
@@ -36,11 +38,24 @@ function zonedIso(date: string, time: string, timeZone: string) {
   return new Date(guess.getTime() - (local.getTime() - utc.getTime())).toISOString();
 }
 
-export function PlanFlow({ orders, depots, vehicles, drivers, today, tomorrow, timeZone, billzilla = false }: {
+type TrafficInfo = { liveRoads: number; usualRoads: number } | null;
+
+/** One sentence on what speeds the plan used. */
+function trafficNote(t: TrafficInfo) {
+  if (!t) return null;
+  if (t.liveRoads > 0) return `Live traffic from your vehicles on ${t.liveRoads} road${t.liveRoads === 1 ? "" : "s"} is included.`;
+  if (t.usualRoads > 0) return `Usual traffic for this time is included, learned from your vehicles on ${t.usualRoads} road${t.usualRoads === 1 ? "" : "s"}.`;
+  return "Normal road speeds: Drivo learns your traffic as your vehicles drive.";
+}
+
+const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+
+export function PlanFlow({ orders, depots, vehicles, drivers, today, tomorrow, timeZone, billzilla = false, loadUnit = "cartons" }: {
   billzilla?: boolean;
+  loadUnit?: string;
   orders: PlanOrder[];
   depots: { id: string; name: string; position: [number, number] }[];
-  vehicles: { id: string; plate: string; model: string | null; fuel: number; capacity: number | null }[];
+  vehicles: { id: string; plate: string; model: string | null; fuel: number; capacity: number | null; capacityKg: number | null }[];
   drivers: { id: string; name: string }[];
   today: string;
   tomorrow: string;
@@ -53,10 +68,11 @@ export function PlanFlow({ orders, depots, vehicles, drivers, today, tomorrow, t
     date: tomorrow,
     time: "08:00",
     depotId: depots[0]?.id ?? "",
-    vehicleId: vehicles[0]?.id ?? "",
+    vehicleIds: vehicles[0] ? [vehicles[0].id] : ([] as string[]),
     objective: "lowest_fuel" as Objective,
   });
-  const [plan, setPlan] = useState<{ depot: { id: string; name: string; position: [number, number] }; stops: StopMetaClient[]; options: OptionClient[] } | null>(null);
+  const [plan, setPlan] = useState<{ depot: { id: string; name: string; position: [number, number] }; stops: StopMetaClient[]; options: OptionClient[]; traffic: TrafficInfo } | null>(null);
+  const [fleet, setFleet] = useState<{ depot: { id: string; name: string; position: [number, number] }; stops: StopMetaClient[]; routes: FleetRouteClient[]; unassigned: string[]; traffic: TrafficInfo } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,8 +82,15 @@ export function PlanFlow({ orders, depots, vehicles, drivers, today, tomorrow, t
   }, [orders, filter]);
   const chosen = orders.filter((o) => selected.has(o.id));
   const cartons = chosen.reduce((s, o) => s + o.cartons, 0);
-  const vehicle = vehicles.find((v) => v.id === settings.vehicleId);
-  const overCapacity = vehicle?.capacity != null && cartons > vehicle.capacity;
+  const kg = chosen.reduce((s, o) => s + o.weightKg, 0);
+  const picked = vehicles.filter((v) => settings.vehicleIds.includes(v.id));
+  const isFleet = picked.length > 1;
+  // Capacity over the chosen vehicles together; a vehicle without a limit takes anything.
+  const sum = (xs: (number | null)[]) => (xs.some((x) => x == null) ? null : xs.reduce<number>((s, x) => s + (x ?? 0), 0));
+  const capUnits = picked.length ? sum(picked.map((v) => v.capacity)) : null;
+  const capKg = picked.length ? sum(picked.map((v) => v.capacityKg)) : null;
+  const overCapacity = (capUnits != null && cartons > capUnits) || (capKg != null && kg > capKg);
+  const showWeight = orders.some((o) => o.weightKg > 0) || vehicles.some((v) => v.capacityKg != null);
   const needsPin = orders.filter((o) => !o.located).length;
 
   function toggle(id: string) {
@@ -77,23 +100,36 @@ export function PlanFlow({ orders, depots, vehicles, drivers, today, tomorrow, t
     setSelected(next);
   }
 
+  function toggleVehicle(id: string) {
+    const ids = settings.vehicleIds.includes(id) ? settings.vehicleIds.filter((x) => x !== id) : [...settings.vehicleIds, id];
+    setSettings({ ...settings, vehicleIds: vehicles.map((v) => v.id).filter((x) => ids.includes(x)) });
+  }
+
   async function review() {
     setBusy(true);
     setError(null);
-    const res = await fetch("/api/routes/plan", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        orderIds: [...selected],
-        depotId: settings.depotId,
-        vehicleId: settings.vehicleId || null,
-        departureAt: zonedIso(settings.date, settings.time, timeZone),
-      }),
-    });
+    const departureAt = zonedIso(settings.date, settings.time, timeZone);
+    const res = isFleet
+      ? await fetch("/api/routes/fleet", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderIds: [...selected], depotId: settings.depotId, vehicleIds: settings.vehicleIds, departureAt, objective: settings.objective }),
+        })
+      : await fetch("/api/routes/plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderIds: [...selected], depotId: settings.depotId, vehicleId: settings.vehicleIds[0] ?? null, departureAt }),
+        });
     const json = await res.json();
     setBusy(false);
     if (!res.ok) return setError(json.error ?? "Could not plan the route");
-    setPlan(json);
+    if (isFleet) {
+      setFleet(json);
+      setPlan(null);
+    } else {
+      setPlan(json);
+      setFleet(null);
+    }
     setStep("review");
   }
 
@@ -155,7 +191,8 @@ export function PlanFlow({ orders, depots, vehicles, drivers, today, tomorrow, t
                       </th>
                       <th scope="col">Invoice</th>
                       <th scope="col">Customer</th>
-                      <th scope="col">Cartons</th>
+                      <th scope="col">{capital(loadUnit)}</th>
+                      {showWeight && <th scope="col">Weight</th>}
                       <th scope="col">Value</th>
                       <th scope="col">Confirmed</th>
                       <th scope="col">Location</th>
@@ -170,6 +207,7 @@ export function PlanFlow({ orders, depots, vehicles, drivers, today, tomorrow, t
                         <td className="font-medium">{o.reference}{o.status === "failed" && <span className="ml-2"><Badge tone="red">Retry</Badge></span>}</td>
                         <td>{o.customer}</td>
                         <td>{o.cartons}</td>
+                        {showWeight && <td>{o.weightKg ? `${Math.round(o.weightKg)} kg` : ""}</td>}
                         <td>{formatMoney(o.total, o.currency)}</td>
                         <td>{formatDate(o.confirmedAt, timeZone)}</td>
                         <td>{o.located ? <Badge tone="green" icon>Located</Badge> : <Badge tone="amber" icon>Needs a pin</Badge>}</td>
@@ -196,12 +234,26 @@ export function PlanFlow({ orders, depots, vehicles, drivers, today, tomorrow, t
                   {depots.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
               </Field>
-              <Field label="Vehicle" htmlFor="veh" hint={vehicle ? `${vehicle.fuel} L/100 km${vehicle.capacity ? `, up to ${vehicle.capacity} cartons` : ""}` : undefined}>
-                <select id="veh" className="input" value={settings.vehicleId} onChange={(e) => setSettings({ ...settings, vehicleId: e.target.value })}>
-                  <option value="">Decide later</option>
-                  {vehicles.map((v) => <option key={v.id} value={v.id}>{v.plate}{v.model ? `, ${v.model}` : ""}</option>)}
-                </select>
-              </Field>
+              <fieldset>
+                <legend className="field-label">Vehicles</legend>
+                <p className="mb-2 text-xs text-muted">One vehicle plans one route. Pick several and Drivo splits the invoices between them.</p>
+                {vehicles.length === 0 ? (
+                  <p className="text-sm text-muted">No vehicles yet. <Link href="/settings" className="link">Add vehicles</Link>.</p>
+                ) : (
+                  <div className="max-h-56 space-y-1 overflow-y-auto">
+                    {vehicles.map((v) => (
+                      <label key={v.id} className="flex min-h-9 items-center gap-2 text-sm">
+                        <input type="checkbox" className="size-4" checked={settings.vehicleIds.includes(v.id)} onChange={() => toggleVehicle(v.id)} />
+                        <span className="font-medium">{v.plate}</span>
+                        <span className="truncate text-muted">
+                          {[v.model, v.capacity != null ? `${v.capacity} ${loadUnit}` : null, v.capacityKg != null ? `${Math.round(v.capacityKg)} kg` : null].filter(Boolean).join(", ")}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {picked.length === 0 && vehicles.length > 0 && <p className="mt-1 text-xs text-muted">No vehicle: plan one route and choose the vehicle later.</p>}
+              </fieldset>
               <fieldset>
                 <legend className="field-label">Optimise for</legend>
                 <div className="space-y-1.5">
@@ -212,24 +264,55 @@ export function PlanFlow({ orders, depots, vehicles, drivers, today, tomorrow, t
                     </label>
                   ))}
                 </div>
-                <p className="mt-1 text-xs text-muted">All three options are shown for comparison; this one is selected first.</p>
+                <p className="mt-1 text-xs text-muted">{isFleet ? "Used to split and order the stops." : "All three options are shown for comparison; this one is selected first."}</p>
               </fieldset>
               <div className="rounded-[var(--radius-control)] bg-page p-3 text-sm">
-                <p><span className="font-semibold">{chosen.length}</span> invoices, <span className="font-semibold">{cartons}</span> cartons</p>
-                {overCapacity && <p className="mt-1 text-bad">More than this vehicle carries ({vehicle?.capacity} cartons).</p>}
+                <p>
+                  <span className="font-semibold">{chosen.length}</span> invoices, <span className="font-semibold">{cartons}</span> {loadUnit}
+                  {kg > 0 && <>, <span className="font-semibold">{Math.round(kg)}</span> kg</>}
+                </p>
+                {picked.length > 0 && (capUnits != null || capKg != null) && (
+                  <p className="mt-1 text-muted">
+                    {isFleet ? `${picked.length} vehicles carry` : "This vehicle carries"} up to {[capUnits != null ? `${capUnits} ${loadUnit}` : null, capKg != null ? `${Math.round(capKg)} kg` : null].filter(Boolean).join(" and ")}
+                  </p>
+                )}
+                {overCapacity && <p className="mt-1 text-bad">{isFleet ? "More than these vehicles carry together. Some invoices will be left for another run." : "More than this vehicle carries."}</p>}
               </div>
               <button type="button" className="btn-primary w-full" disabled={!chosen.length || !settings.depotId || busy} onClick={review}>
-                {busy ? "Planning" : "Next: review route"}
+                {busy ? "Planning" : isFleet ? `Next: split across ${picked.length} vehicles` : "Next: review route"}
               </button>
             </div>
           </Card>
         </div>
       )}
 
+      {step !== "select" && fleet && (
+        <>
+          <button type="button" className="btn-secondary btn-sm" onClick={() => setStep("select")}>Change invoices or vehicles</button>
+          <FleetReview
+            depot={fleet.depot}
+            stops={fleet.stops}
+            routes={fleet.routes}
+            unassigned={fleet.unassigned}
+            vehicles={picked}
+            drivers={drivers}
+            objective={settings.objective}
+            routeDate={settings.date}
+            departureAt={zonedIso(settings.date, settings.time, timeZone)}
+            namePrefix={`${depots.find((d) => d.id === settings.depotId)?.name ?? "Route"} run, ${formatDate(settings.date)}`}
+            timeZone={timeZone}
+            loadUnit={loadUnit}
+            trafficNote={trafficNote(fleet.traffic)}
+          />
+        </>
+      )}
+
       {step !== "select" && plan && (
         <>
           <button type="button" className="btn-secondary btn-sm" onClick={() => setStep("select")}>Change invoices</button>
+          {trafficNote(plan.traffic) && <p className="text-sm text-muted">{trafficNote(plan.traffic)}</p>}
           <RouteReview
+            loadUnit={loadUnit}
             depot={plan.depot}
             stops={plan.stops}
             options={plan.options}
@@ -244,7 +327,7 @@ export function PlanFlow({ orders, depots, vehicles, drivers, today, tomorrow, t
               routeDate: settings.date,
               departureAt: zonedIso(settings.date, settings.time, timeZone),
               driverId: null,
-              vehicleId: settings.vehicleId || null,
+              vehicleId: settings.vehicleIds[0] ?? null,
             }}
           />
         </>

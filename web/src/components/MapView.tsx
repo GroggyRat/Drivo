@@ -19,6 +19,8 @@ export type MapMarker = {
   kind?: "stop" | "depot" | "vehicle" | "pending" | "hazard" | "fuel" | "shop" | "selected" | "done" | "alert_hazard" | "alert_police" | "alert_camera";
   heading?: number | null;
   faded?: boolean;
+  /** Fill colour for a stop, to tell several vehicles' stops apart. */
+  color?: string;
   onClick?: () => void;
 };
 
@@ -89,7 +91,8 @@ function markerElement(m: MapMarker) {
   if (m.label) el.title = m.label;
   const icon = m.kind ? ALERT_ICON[m.kind] : undefined;
   const size = icon ? 32 : m.kind === "vehicle" ? 22 : m.text ? 26 : 16;
-  el.style.cssText = `${MARKER_STYLE[m.kind ?? "stop"]};width:${size}px;height:${size}px;border-radius:${icon ? "8px" : m.kind === "depot" ? "6px" : "999px"};display:flex;align-items:center;justify-content:center;font:600 12px 'IBM Plex Sans',sans-serif;cursor:${m.onClick ? "pointer" : "default"};opacity:${m.faded ? 0.45 : 1};padding:0`;
+  const base = m.color && /^#[0-9a-fA-F]{6}$/.test(m.color) ? `background:${m.color};color:#fff;border:2px solid #fff` : MARKER_STYLE[m.kind ?? "stop"];
+  el.style.cssText = `${base};width:${size}px;height:${size}px;border-radius:${icon ? "8px" : m.kind === "depot" ? "6px" : "999px"};display:flex;align-items:center;justify-content:center;font:600 12px 'IBM Plex Sans',sans-serif;cursor:${m.onClick ? "pointer" : "default"};opacity:${m.faded ? 0.45 : 1};padding:0`;
   // Vehicles stay on top, so a road alert pinned where a truck stands never hides it.
   el.style.zIndex = m.kind === "vehicle" || m.kind === "selected" ? "3" : icon ? "1" : "2";
   if (m.text) el.textContent = m.text;

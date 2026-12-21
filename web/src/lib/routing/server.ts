@@ -1,5 +1,7 @@
 import "server-only";
-import type { Objective, PlanRequest, RouteOption, RoutingProvider } from "./types";
+import { EstimateRoutingProvider } from "./estimate";
+import { RoadGraphRoutingProvider } from "./roadGraph";
+import type { FleetRequest, Objective, PlanRequest, RouteOption, RoutingProvider } from "./types";
 
 // Calls our routing server (routing/api). Only the Drivo server talks to it,
 // with a bearer key; browsers and phones never see the key.
@@ -24,11 +26,16 @@ export class RoutingServerProvider implements RoutingProvider {
 
   async plan(request: PlanRequest, objectives: Objective[] = ["lowest_fuel", "fastest", "shortest"]) {
     const result = await this.post<{ options: RouteOption[] }>("/v1/plan", { ...request, objectives });
-    return result.options.map((o) => ({ ...o, source: this.source }));
+    return result.options.map((o) => ({ ...o, returnGeometry: o.returnGeometry ?? [], source: this.source }));
   }
 
   async sequence(request: PlanRequest, objective: Objective) {
     const result = await this.post<{ option: RouteOption }>("/v1/sequence", { ...request, objective });
-    return { ...result.option, source: this.source };
+    return { ...result.option, returnGeometry: result.option.returnGeometry ?? [], source: this.source };
+  }
+
+  /** The routing server has no fleet endpoint yet, so fleets are split on Drivo's own road graph. */
+  async planFleet(request: FleetRequest) {
+    return (RoadGraphRoutingProvider.load() ?? new EstimateRoutingProvider()).planFleet(request);
   }
 }

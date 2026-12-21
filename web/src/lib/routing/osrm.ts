@@ -1,5 +1,5 @@
 import type { LngLat } from "@/lib/geo";
-import { wrap, type Path, type RoadGraph } from "./graph";
+import { wrap, type Path, type RoadGraph, type Traffic } from "./graph";
 
 // Turn-by-turn for the driver app from Drivo's road graph, in the OSRM route
 // format that Ferrostar reads (with polyline6 geometry, banner and voice
@@ -80,18 +80,18 @@ function describe(type: string, modifier: string | undefined, name: string, firs
   }
 }
 
-function segments(graph: RoadGraph, path: Path): Segment[] {
+function segments(graph: RoadGraph, path: Path, traffic?: Traffic | null): Segment[] {
   // junction: whether this segment starts where three or more roads meet.
   return path.parts.map((part, i) => {
     const distanceM = Math.abs(part.toM - part.fromM);
     const junction = i > 0 && graph.roadsAtEnd(path.parts[i - 1]) > 2;
-    return { name: graph.edgeName(part.edge), points: graph.slice(part), distanceM, durationS: graph.edgeSeconds(part.edge, distanceM), junction };
+    return { name: graph.edgeName(part.edge), points: graph.slice(part), distanceM, durationS: graph.edgeSeconds(part.edge, distanceM, traffic), junction };
   }).filter((s) => s.distanceM > 0.5 || s.points.length > 1);
 }
 
 /** Steps for one leg: depart, the turns, and arrive. */
-function legSteps(graph: RoadGraph, path: Path): Step[] {
-  const segs = segments(graph, path);
+function legSteps(graph: RoadGraph, path: Path, traffic?: Traffic | null): Step[] {
+  const segs = segments(graph, path, traffic);
   // Group segments into steps: a new step where the road name changes or the road turns sharply.
   type Group = { name: string; points: LngLat[]; distanceM: number; durationS: number; turn: number; before: number; after: number };
   const groups: Group[] = [];
@@ -191,9 +191,9 @@ function legSteps(graph: RoadGraph, path: Path): Step[] {
 }
 
 /** An OSRM route response for paths between consecutive waypoints (one leg each). */
-export function osrmResponse(graph: RoadGraph, paths: Path[], waypoints: LngLat[]) {
+export function osrmResponse(graph: RoadGraph, paths: Path[], waypoints: LngLat[], traffic?: Traffic | null) {
   const legs = paths.map((p) => {
-    const steps = legSteps(graph, p);
+    const steps = legSteps(graph, p, traffic);
     return {
       distance: Math.round(p.distanceM * 10) / 10,
       duration: Math.round(p.durationS * 10) / 10,
