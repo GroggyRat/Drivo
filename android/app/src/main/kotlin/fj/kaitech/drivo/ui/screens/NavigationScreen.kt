@@ -33,6 +33,10 @@ import fj.kaitech.drivo.MainViewModel
 import fj.kaitech.drivo.core.arrival.ArrivalDetector
 import fj.kaitech.drivo.core.geo.LngLat
 import fj.kaitech.drivo.nav.Navigation
+import fj.kaitech.drivo.nav.TrafficCheck
+import fj.kaitech.drivo.DrivoApp
+import fj.kaitech.drivo.ui.components.PrimaryButton
+import kotlinx.coroutines.delay
 import fj.kaitech.drivo.tracking.TrackingState
 import fj.kaitech.drivo.ui.components.SecondaryButton
 import fj.kaitech.drivo.ui.components.SpeedReadout
@@ -76,6 +80,11 @@ fun NavigationScreen(vm: MainViewModel, nav: NavController, stopId: String) {
     val scope = rememberCoroutineScope()
     val detector = remember(stopId) { ArrivalDetector(LngLat(stop.location.lon, stop.location.lat)) }
     val model = remember { DefaultNavigationViewModel(core) }
+    val app = context.applicationContext as DrivoApp
+    // The route being followed, as edges, and a faster one offered because of traffic.
+    var onRoute by remember(stopId) { mutableStateOf<TrafficCheck.Result?>(null) }
+    var offer by remember(stopId) { mutableStateOf<TrafficCheck.Result?>(null) }
+    var declinedAt by remember(stopId) { mutableStateOf(0L) }
 
     LaunchedEffect(stopId) {
         val fix = tracking.lastFix ?: currentLocation(context)?.let { l ->
@@ -93,7 +102,21 @@ fun NavigationScreen(vm: MainViewModel, nav: NavController, stopId: String) {
                 ),
             )
             core.startNavigation(routes.first())
+            // The same request again, for the route's edges: the server answers the same while its traffic is cached.
+            onRoute = TrafficCheck.check(app, fix.lon, fix.lat, stop.location.lon, stop.location.lat, null)
         }.onFailure { error = "Could not get directions. The route line will show when there is signal." }
+    }
+
+    // Every minute, look again with the latest traffic from the company's vehicles.
+    LaunchedEffect(stopId) {
+        while (true) {
+            delay(60_000)
+            val fix = TrackingState.flow.value.lastFix ?: continue
+            val current = onRoute
+            if (!TrafficCheck.hasParts(current) || offer != null || System.currentTimeMillis() - declinedAt < 5 * 60_000) continue
+            val result = TrafficCheck.check(app, fix.lon, fix.lat, stop.location.lon, stop.location.lat, current!!.parts) ?: continue
+            if ((result.savesS ?: 0) >= 120) offer = result
+        }
     }
 
     // Arrival geofence (default 50 m).
@@ -123,6 +146,33 @@ fun NavigationScreen(vm: MainViewModel, nav: NavController, stopId: String) {
                 Navigation.tts?.setMuted(muted)
             })
             SecondaryButton("Arrived", { nav.navigate("arrived/$stopId") })
+        }
+        offer?.let { o ->
+            Column(
+                Modifier.align(Alignment.TopCenter).padding(12.dp).fillMaxWidth()
+                    .background(Color.White, RoundedCornerShape(10.dp)).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Faster route found", style = MaterialTheme.typography.titleMedium)
+                Text("Traffic on your way. Another road saves about ${maxOf(1, (o.savesS ?: 0) / 60)} min to ${stop.location.name}.", color = Drivo.Muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton("Take faster route", {
+                        offer = null
+                        scope.launch {
+                            val fix = TrackingState.flow.value.lastFix ?: return@launch
+                            runCatching {
+                                val routes = core.getRoutes(
+                                    UserLocation(GeographicCoordinate(fix.lat, fix.lon), fix.accuracyM, null, Instant.ofEpochMilli(fix.timeMs), null),
+                                    listOf(Waypoint(GeographicCoordinate(stop.location.lat, stop.location.lon), WaypointKind.BREAK)),
+                                )
+                                core.startNavigation(routes.first())
+                                onRoute = TrafficCheck.check(app, fix.lon, fix.lat, stop.location.lon, stop.location.lat, null)
+                            }.onFailure { error = "Could not change the route. Keep going; directions continue." }
+                        }
+                    }, Modifier.weight(1f))
+                    SecondaryButton("Keep my route", { offer = null; declinedAt = System.currentTimeMillis() }, Modifier.weight(1f))
+                }
+            }
         }
         error?.let {
             Text(it, color = Color.White, style = MaterialTheme.typography.bodyMedium,
