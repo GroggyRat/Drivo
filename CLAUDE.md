@@ -1,6 +1,6 @@
 # Drivo
 
-Multi-tenant delivery routing and fleet tracking for Fiji distribution companies. Monorepo: `supabase/` (database), `routing/` (Valhalla and VROOM), `web/` (Next.js admin), `android/` (Kotlin driver app), `docs/`. See README.md.
+Multi-tenant delivery routing and fleet tracking for Fiji distribution companies. Monorepo: `supabase/` (database), `routing/` (Valhalla and VROOM), `web/` (Next.js admin), `android/` (Kotlin driver app), `mobile/` (Expo driver app for iPhone), `docs/`. See README.md.
 
 ## Commands
 

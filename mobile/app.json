@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "name": "Drivo",
+    "slug": "drivo-driver",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "fj.kaitech.drivo",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Drivo uses your location for turn-by-turn directions and to share where you are with your dispatcher while you are on shift.",
+        "NSCameraUsageDescription": "Drivo uses the camera for photos that prove a delivery.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0B1F44",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "fj.kaitech.drivo.expo",
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "CAMERA"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-font",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Drivo uses your location for turn-by-turn directions and to share where you are with your dispatcher while you are on shift."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Drivo uses the camera for photos that prove a delivery.",
+          "photosPermission": false,
+          "microphonePermission": false
+        }
+      ]
+    ],
+    "scheme": "fj.kaitech.drivo",
+    "backgroundColor": "#F7F8FA"
+  }
+}
