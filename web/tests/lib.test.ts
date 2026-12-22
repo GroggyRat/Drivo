@@ -127,6 +127,16 @@ describe("estimateKmh", () => {
     expect(estimateKmh(recent, at(-18.0986, 10_000), null)).toBeLessThan(62);
   });
 
+  it("ignores the few km/h a phone reports while standing still", () => {
+    const recent: SpeedSample[] = [];
+    estimateKmh(recent, at(-18.1, 0), 1.5);
+    estimateKmh(recent, at(-18.10002, 3000), 1.6);
+    // Moved about 4 m in 6 s, inside the GPS error: standing, not 5.8 km/h.
+    expect(estimateKmh(recent, at(-18.10004, 6000), 1.6)).toBe(0);
+    // Driving slowly through it: 0.0002 degrees (about 22 m) in 9 s counts as moving.
+    expect(estimateKmh(recent, at(-18.1002, 9000), 2.5)).toBeCloseTo(9, 0);
+  });
+
   it("treats GPS jitter as standing still and skips rough fixes", () => {
     const recent: SpeedSample[] = [];
     estimateKmh(recent, at(-18.1, 0), null);
