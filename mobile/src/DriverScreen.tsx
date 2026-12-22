@@ -163,14 +163,18 @@ export function DriverScreen({ driver, onSignOut }: { driver: Driver; onSignOut:
   const channel = useRef<RealtimeChannel | null>(null);
   const buffer = useRef<(number | null)[][]>([]);
   const lastBroadcast = useRef(0);
+  const joined = useRef(false);
   useEffect(() => {
     if (!tracking) return;
     const ch = supabase.channel(`tenant:${tenantId}`);
-    ch.subscribe();
     channel.current = ch;
+    ch.subscribe((status) => {
+      joined.current = status === "SUBSCRIBED";
+    });
     return () => {
-      void supabase.removeChannel(ch);
       channel.current = null;
+      joined.current = false;
+      void supabase.removeChannel(ch);
     };
   }, [tracking, tenantId]);
 
@@ -181,11 +185,10 @@ export function DriverScreen({ driver, onSignOut }: { driver: Driver; onSignOut:
     if (buffer.current.length > 5000) buffer.current = buffer.current.slice(-5000);
     if (fix.at - lastBroadcast.current >= 3000 && channel.current) {
       lastBroadcast.current = fix.at;
-      void channel.current.send({
-        type: "broadcast",
-        event: "position",
-        payload: { driver_id: userId, lon: fix.position[0], lat: fix.position[1], speed_kmh: Math.round(kmh), heading: fix.heading, at: new Date(fix.at).toISOString() },
-      });
+      const payload = { driver_id: userId, lon: fix.position[0], lat: fix.position[1], speed_kmh: Math.round(kmh), heading: fix.heading, at: new Date(fix.at).toISOString() };
+      // Over the open connection once joined; until then (or if it never joins) as an explicit REST call.
+      if (joined.current) void channel.current.send({ type: "broadcast", event: "position", payload });
+      else void channel.current.httpSend("position", payload);
     }
   }, [fix, tracking, userId]);
 

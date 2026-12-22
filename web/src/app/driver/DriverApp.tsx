@@ -159,14 +159,18 @@ export function DriverApp({ userId, tenantId, tenantName, driverName, timeZone, 
   const channel = useRef<RealtimeChannel | null>(null);
   const buffer = useRef<(number | null)[][]>([]);
   const lastBroadcast = useRef(0);
+  const joined = useRef(false);
   useEffect(() => {
     if (!tracking) return;
     const ch = supabase.channel(`tenant:${tenantId}`);
-    ch.subscribe();
     channel.current = ch;
+    ch.subscribe((status) => {
+      joined.current = status === "SUBSCRIBED";
+    });
     return () => {
-      void supabase.removeChannel(ch);
       channel.current = null;
+      joined.current = false;
+      void supabase.removeChannel(ch);
     };
   }, [tracking, supabase, tenantId]);
 
@@ -177,11 +181,10 @@ export function DriverApp({ userId, tenantId, tenantName, driverName, timeZone, 
     buffer.current.push([fix.at, +fix.position[0].toFixed(6), +fix.position[1].toFixed(6), Math.round(fix.accuracy), +(kmh / 3.6).toFixed(2), fix.heading != null ? Math.round(fix.heading) : null]);
     if (fix.at - lastBroadcast.current >= 3000 && channel.current) {
       lastBroadcast.current = fix.at;
-      void channel.current.send({
-        type: "broadcast",
-        event: "position",
-        payload: { driver_id: userId, lon: fix.position[0], lat: fix.position[1], speed_kmh: Math.round(kmh), heading: fix.heading, at: new Date(fix.at).toISOString() },
-      });
+      const payload = { driver_id: userId, lon: fix.position[0], lat: fix.position[1], speed_kmh: Math.round(kmh), heading: fix.heading, at: new Date(fix.at).toISOString() };
+      // Over the open connection once joined; until then (or if it never joins) as an explicit REST call.
+      if (joined.current) void channel.current.send({ type: "broadcast", event: "position", payload });
+      else void channel.current.httpSend("position", payload);
     }
   }, [fix, tracking, userId]);
 
