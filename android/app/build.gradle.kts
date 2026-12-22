@@ -14,8 +14,9 @@ android {
         applicationId = "fj.kaitech.drivo"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // Play needs a higher versionCode for every upload; CI passes the run number.
+        versionCode = (project.findProperty("drivo.versionCode") as String?)?.toInt() ?: 1
+        versionName = (project.findProperty("drivo.versionName") as String?) ?: "1.0.0"
         // Set in ~/.gradle/gradle.properties or CI secrets, never in the repository.
         buildConfigField("String", "SUPABASE_URL", "\"${project.findProperty("drivo.supabaseUrl") ?: "http://10.0.2.2:54321"}\"")
         buildConfigField("String", "SUPABASE_KEY", "\"${project.findProperty("drivo.supabaseKey") ?: ""}\"")
@@ -25,10 +26,26 @@ android {
         (project.findProperty("drivo.abis") as String?)?.let { ndk { abiFilters += it.split(",") } }
     }
 
+    // The Play upload key: passed by CI from GitHub secrets, never kept in the repository.
+    val uploadStore = project.findProperty("drivo.uploadStoreFile") as String?
+    signingConfigs {
+        if (uploadStore != null) {
+            create("upload") {
+                storeFile = file(uploadStore)
+                storePassword = project.findProperty("drivo.uploadStorePassword") as String?
+                keyAlias = project.findProperty("drivo.uploadKeyAlias") as String?
+                keyPassword = project.findProperty("drivo.uploadKeyPassword") as String?
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = true
+            // Not shrunk for now: shrinking can strip classes that the Supabase and
+            // serialization libraries find at run time, and that only shows on a phone.
+            isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            if (uploadStore != null) signingConfig = signingConfigs.getByName("upload")
         }
     }
     buildFeatures {

@@ -20,6 +20,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
         </div>
         <p className="mt-4 text-sm"><Link href="/forgot-password" className="link">Forgot your password?</Link></p>
         <p className="mt-2 text-xs text-muted">Drivers sign in on the Drivo app on their phone.</p>
+        <p className="mt-4 text-xs text-muted"><Link href="/privacy" className="link">Privacy policy</Link> · <Link href="/support" className="link">Support</Link></p>
       </div>
     </main>
   );

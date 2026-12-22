@@ -424,3 +424,33 @@ describe("Invoice PDFs", () => {
     expect(await canRead(B.admin)).toBe(0);
   });
 });
+
+describe("app store review company", () => {
+  it("puts the company's first route back to sent for today with every stop to do", async () => {
+    await client.query("begin");
+    try {
+      const snapshotB = async () => (await client.query("select id, status, route_date::text, updated_at from public.routes where tenant_id = $1 order by id", [B.tenant])).rows;
+      const before = await snapshotB();
+      const { rows: [first] } = await client.query("select id from public.routes where tenant_id = $1 order by created_at, id limit 1", [A.tenant]);
+      await client.query("update public.route_stops set status = 'arrived', arrived_at = now() where route_id = $1", [first.id]);
+      await client.query("update public.routes set status = 'completed', completed_at = now(), route_date = '2026-01-01' where id = $1", [first.id]);
+      const { rows: [r] } = await client.query("select app.reset_review_tenant($1) as result", [A.tenant]);
+      expect(r.result).toMatch(/^route reset for \d{2}\/\d{2}\/\d{4}$/);
+      const { rows: [route] } = await client.query(
+        "select status, route_date = (now() at time zone 'Pacific/Fiji')::date as today, driver_id is not null as assigned from public.routes where id = $1", [first.id]);
+      expect(route).toEqual({ status: "sent", today: true, assigned: true });
+      const { rows: [stops] } = await client.query("select count(*) filter (where status <> 'scheduled')::int as open from public.route_stops where route_id = $1", [first.id]);
+      expect(stops.open).toBe(0);
+      // Other companies are untouched.
+      expect(await snapshotB()).toEqual(before);
+    } finally {
+      await client.query("rollback");
+    }
+  });
+
+  it("cannot be called by people or the service role", async () => {
+    await expectDenied(asUser(client, A.owner, (q) => q.query("select app.reset_review_tenant($1)", [A.tenant])));
+    await expectDenied(asService(client, (q) => q.query("select app.reset_review_tenant($1)", [A.tenant])));
+  });
+});
+

@@ -42,7 +42,7 @@ jobs:
         working-directory: android
         run: |
           set +e
-          gradle :core:test :app:assembleDebug --no-daemon --stacktrace \
+          gradle :core:test :app:assembleDebug :app:bundleRelease --no-daemon --stacktrace \
             -Pdrivo.supabaseUrl=https://mmizqlgbaukjnekrpnvd.supabase.co \
             -Pdrivo.supabaseKey=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1taXpxbGdiYXVram5la3JwbnZkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc4MTg4OTcsImV4cCI6MjExMzM5NDg5N30.sj8rlEyevZzJbBmkLwVO346N0vwHcJqJdVN4ymsTUmQ \
             -Pdrivo.webUrl=https://drivo.kaitechfj.com \

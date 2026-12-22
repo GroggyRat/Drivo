@@ -44,6 +44,14 @@ export function SignIn() {
           <Pressable accessibilityRole="link" hitSlop={12} onPress={() => void Linking.openURL(`${WEB_URL}/forgot-password`)} style={{ alignSelf: "center", minHeight: 44, justifyContent: "center" }}>
             <Text size={14} style={{ color: colors.blue, textDecorationLine: "underline" }}>Forgot password</Text>
           </Pressable>
+          <View style={{ flexDirection: "row", justifyContent: "center", gap: 24 }}>
+            <Pressable accessibilityRole="link" hitSlop={12} onPress={() => void Linking.openURL(`${WEB_URL}/privacy`)} style={{ minHeight: 44, justifyContent: "center" }}>
+              <Text size={14} muted style={{ textDecorationLine: "underline" }}>Privacy policy</Text>
+            </Pressable>
+            <Pressable accessibilityRole="link" hitSlop={12} onPress={() => void Linking.openURL(`${WEB_URL}/support`)} style={{ minHeight: 44, justifyContent: "center" }}>
+              <Text size={14} muted style={{ textDecorationLine: "underline" }}>Support</Text>
+            </Pressable>
+          </View>
         </Card>
       </ScrollView>
     </KeyboardAvoidingView>

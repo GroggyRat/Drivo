@@ -7,12 +7,16 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true,
+      "supportsTablet": false,
       "bundleIdentifier": "fj.kaitech.drivo",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "Drivo uses your location for turn-by-turn directions and to share where you are with your dispatcher while you are on shift.",
         "NSCameraUsageDescription": "Drivo uses the camera for photos that prove a delivery.",
         "ITSAppUsesNonExemptEncryption": false
+      },
+      "buildNumber": "1",
+      "config": {
+        "usesNonExemptEncryption": false
       }
     },
     "android": {
@@ -28,7 +32,8 @@
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
         "CAMERA"
-      ]
+      ],
+      "versionCode": 1
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -51,6 +56,7 @@
       ]
     ],
     "scheme": "fj.kaitech.drivo",
-    "backgroundColor": "#F7F8FA"
+    "backgroundColor": "#F7F8FA",
+    "description": "Driver app for Drivo: today's deliveries, turn-by-turn directions and proof of delivery."
   }
 }
